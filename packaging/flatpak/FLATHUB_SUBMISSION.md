@@ -55,11 +55,21 @@ I shared through it and files I receive get saved wherever I pick — same
 reason a file manager wants host access. Transfers are p2p over QUIC,
 encrypted, no server in the middle.
 
-Both `--socket=wayland` and `--socket=x11`: the webview renders through
-the wayland socket; clipboard sync needs the X11 clipboard on compositors
-without the wayland data-control protocol (GNOME/Mutter), which
-`--socket=wayland` alone can't cover. See `ClipboardCache` in
-`desktop/src/utils.rs`.
+Both `--socket=wayland` and `--socket=x11` (plus `--share=ipc`): the webview
+renders through the Wayland socket; clipboard sync needs the X11 clipboard
+because GNOME/Mutter does not implement the Wayland data-control protocol that
+`arboard` tries first, and the app then falls back to X11. `--socket=fallback-x11`
+with `--socket=wayland` would hide the X11 socket on a Wayland session and
+break clipboard sync. See `ClipboardCache` in `desktop/src/utils.rs`. Flathub's
+linter flags the combination of both sockets, so an exception will be requested.
+
+MPRIS: the app owns `org.mpris.MediaPlayer2.io.github.paterkleomenis.Connected`,
+which Flatpak grants automatically for `org.mpris.MediaPlayer2.<app-id>`.
+`--own-name=org.mpris.MediaPlayer2.connected` is therefore unnecessary (and
+would not match the bus name anyway). `--talk-name=org.mpris.MediaPlayer2.*`
+stays because the app also controls other local media players through MPRIS.
+There is no MPRIS portal, and player bus names are dynamic, so this wildcard is
+the minimum workable grant. It is not blocked by the linter, either.
 
 `--share=network`: mDNS discovery + the transfers themselves, all LAN
 side. The only internet touch is checking GitHub for release notes.
@@ -79,6 +89,13 @@ installs can still self-update.
   the manifest, move to the GNOME 51 runtime, replace the
   wayland-socket-mount workaround with standard sockets and no wrapper.
   Done in the `new-pr`-targeted branch; awaiting re-review.
+- 2026-11-05: reviewer feedback — use either X11 alone or
+  `fallback-x11` + `wayland`, and drop the redundant MPRIS `own-name`.
+  Kept both `wayland` and `x11` because clipboard sync needs the X11
+  fallback on Wayland sessions; a linter exception will be requested.
+  Moved the MPRIS player to the app-ID-derived bus name. The manifest
+  source tag must be bumped to a release containing the MPRIS change
+  before this is pushed.
 
 ## Next releases
 

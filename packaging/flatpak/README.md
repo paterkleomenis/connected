@@ -26,10 +26,13 @@ Manifests and metadata for the Flatpak packages.
 - **Dependencies**: all crates (including the `single-instance` git dep)
   are vendored and checksum-pinned in `cargo-sources.json`, so
   `cargo build --offline --locked` runs without network.
-- **Wayland/X11**: standard `--socket=wayland` + `--socket=x11`. The
-  webview renders natively on Wayland; clipboard sync uses the X11
-  clipboard as a fallback on compositors without the data-control protocol
-  (Mutter), and data-control directly on KDE/wlroots.
+- **Wayland/X11**: `--socket=wayland` + `--socket=x11` (with `--share=ipc`).
+  Both are intentional: the webview renders natively on Wayland, while
+  clipboard sync uses `arboard`, which tries the Wayland data-control protocol
+  first but falls back to the X11 clipboard; Mutter does not implement
+  data-control. `--socket=fallback-x11` would remove the X11 socket on Wayland
+  sessions, leaving that fallback with nowhere to go. Flathub's linter flags
+  the combination, so the Flathub submission needs an exception.
 
 ## Regenerating cargo-sources.json
 

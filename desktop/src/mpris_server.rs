@@ -15,6 +15,16 @@ use tokio::sync::mpsc::{
     UnboundedReceiver as Receiver, UnboundedSender as Sender, unbounded_channel as channel,
 };
 
+/// Application ID, also used as the MPRIS bus name suffix and desktop entry ID.
+#[cfg(target_os = "linux")]
+pub const APP_ID: &str = "io.github.paterkleomenis.Connected";
+
+/// The MPRIS bus name this app exposes.
+#[cfg(target_os = "linux")]
+pub fn bus_name() -> String {
+    format!("org.mpris.MediaPlayer2.{APP_ID}")
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MprisUpdate {
     pub title: Option<String>,
@@ -74,9 +84,9 @@ async fn run_mpris_server(
     mut rx: Receiver<MprisUpdate>,
     command_tx: std::sync::mpsc::Sender<MediaCommand>,
 ) -> ::mpris_server::zbus::Result<()> {
-    let player = Player::builder("connected")
+    let player = Player::builder(APP_ID)
         .identity("Connected")
-        .desktop_entry("connected")
+        .desktop_entry(APP_ID)
         .can_play(true)
         .can_pause(true)
         .can_go_next(true)

@@ -1,4 +1,6 @@
 use crate::fs_provider::DesktopFilesystemProvider;
+#[cfg(target_os = "linux")]
+use crate::mpris_server::bus_name;
 use crate::mpris_server::{MprisUpdate, send_mpris_update};
 use crate::state::{
     DeviceInfo, FileTransferRequest, LockOrRecover, PairingRequest, PreviewData, RemoteMedia,
@@ -60,12 +62,6 @@ static MPRIS_NAMES_CACHE: Lazy<Mutex<(Vec<String>, Instant)>> =
 
 #[cfg(target_os = "linux")]
 const MPRIS_CACHE_TTL: Duration = Duration::from_secs(5);
-
-/// Bus name of our own MPRIS proxy player. It mirrors the phone's media so the
-/// desktop environment can control it; it must never be treated as a local
-/// player, or commands would loop straight back to the phone.
-#[cfg(target_os = "linux")]
-const MPRIS_SELF_BUS_NAME: &str = "org.mpris.MediaPlayer2.connected";
 
 /// Choose a safe, non-overwriting destination for a remotely named file.
 ///
@@ -137,13 +133,14 @@ fn get_cached_mpris_names() -> Option<Vec<String>> {
 
     let all_names: Vec<String> = conn.send_with_reply_and_block(msg, 5000).ok()?.get1()?;
 
+    let self_bus_name = bus_name();
     let mpris_names: Vec<String> = all_names
         .into_iter()
         .filter(|n| {
             n.starts_with("org.mpris.MediaPlayer2.")
                 && !n.contains("playerctld")
                 && !n.contains("kdeconnect")
-                && n != MPRIS_SELF_BUS_NAME
+                && n != &self_bus_name
         })
         .collect();
 
@@ -1084,13 +1081,14 @@ fn spawn_event_loop(
                                         let mut generic_paused: Option<Player> = None;
 
                                         let mut generic_any: Option<Player> = None;
+                                        let self_bus_name = bus_name();
 
                                         for player in finder.find_all().unwrap_or_default() {
                                             // Skip our own proxy player: it echoes the
                                             // phone's media, so a command sent to it
                                             // would bounce back to the phone instead of
                                             // reaching a local player (e.g. Firefox).
-                                            if player.bus_name() == MPRIS_SELF_BUS_NAME {
+                                            if player.bus_name() == self_bus_name.as_str() {
                                                 continue;
                                             }
 

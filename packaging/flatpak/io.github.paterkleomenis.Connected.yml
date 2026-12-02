@@ -9,6 +9,8 @@ command: connected-desktop
 finish-args:
   - --share=network
   - --share=ipc
+  # Clipboard sync needs X11: arboard falls back to X11 on compositors that
+  # do not implement the Wayland data-control protocol (e.g. Mutter).
   - --socket=wayland
   - --socket=x11
   - --device=dri
@@ -16,8 +18,8 @@ finish-args:
   # files are saved to user-chosen locations.
   - --filesystem=host
   - --talk-name=org.freedesktop.Notifications
+  # Control all local MPRIS players
   - --talk-name=org.mpris.MediaPlayer2.*
-  - --own-name=org.mpris.MediaPlayer2.connected
   - --talk-name=org.kde.StatusNotifierWatcher
   # Updates are delivered by Flathub; the app skips its in-app updater.
   - --env=CONNECTED_FLATHUB_BUILD=1
