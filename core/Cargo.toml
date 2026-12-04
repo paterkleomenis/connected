@@ -41,4 +41,4 @@ minisign-verify.workspace = true
 time.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Storage_FileSystem"] }
+windows = { version = "0.101", features = ["Win32_Storage_FileSystem"] }
