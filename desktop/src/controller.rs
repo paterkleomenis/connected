@@ -2516,9 +2516,9 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
 
                                                     let playing = status == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
 
-                                                    let title_str = if !title.is_empty() { Some(title.to_string()) } else { None };
-                                                    let artist_str = if !artist.is_empty() { Some(artist.to_string()) } else { None };
-                                                    let album_str = if !album.is_empty() { Some(album.to_string()) } else { None };
+                                                    let title_str = if !title.is_empty() { Some(title.to_string_lossy()) } else { None };
+                                                    let artist_str = if !artist.is_empty() { Some(artist.to_string_lossy()) } else { None };
+                                                    let album_str = if !album.is_empty() { Some(album.to_string_lossy()) } else { None };
 
                                                     Ok(Some((title_str, artist_str, album_str, playing)))
                                                 }
