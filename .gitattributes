@@ -1,0 +1,4 @@
+# Signed update fixtures are verified byte-for-byte by minisign. Prevent Git
+# from converting line endings on checkout: core.autocrlf=true on Windows
+# would rewrite LF to CRLF and invalidate the signature.
+core/tests/fixtures/update/** -text

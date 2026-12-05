@@ -438,6 +438,10 @@ jobs:
             cargo build --target ${{ matrix.target }} --verbose
           }
 
+      - name: Run tests
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo test --workspace --verbose
+
       - name: Clean up WebView2 Ghost Languages
         shell: pwsh
         run: |
@@ -563,9 +567,6 @@ jobs:
           APPLE_DEVELOPER_ID_CERTIFICATE: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE }}
           APPLE_DEVELOPER_ID_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_PASSWORD }}
           APPLE_DEVELOPER_ID_TEAM_ID: ${{ secrets.APPLE_DEVELOPER_ID_TEAM_ID }}
-
-      - name: Run tests
-        run: cargo test --workspace --verbose
 
       - name: Prepare macOS artifact
         run: cp target/macos-build/Connected-*.dmg connected-desktop-macos.dmg
