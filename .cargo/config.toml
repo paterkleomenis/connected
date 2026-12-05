@@ -29,9 +29,9 @@
 # (2018+); in practice devices that old no longer receive security
 # updates, so it is safe, but remove it here if you need to support them.
 #
-# Caveat: rustls/quinn get their AES/SHA-256 acceleration from the `ring`
-# crate's own hand-written AArch64 assembly (auto-detected at ring's
-# build time), independent of this flag. The flag's main effect is for
+# Caveat: rustls/quinn get their AES/SHA-256 acceleration from aws-lc-rs
+# (AWS-LC's own hand-written AArch64 assembly, with runtime CPU feature
+# detection), independent of this flag. The flag's main effect is for
 # any rustc-codegened AES/SHA-2 code, which connected-core doesn't
 # currently have.
 rustflags = ["-C", "target-feature=+aes,+sha2,+crc"]

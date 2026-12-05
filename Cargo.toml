@@ -13,7 +13,9 @@ incremental = true
 opt-level = 3
 [profile.dev.package.rustls]
 opt-level = 3
-[profile.dev.package.ring]
+[profile.dev.package.aws-lc-rs]
+opt-level = 3
+[profile.dev.package.aws-lc-sys]
 opt-level = 3
 [profile.dev.package.mdns-sd]
 opt-level = 3
@@ -41,12 +43,18 @@ authors = ["Connected Team"]
 tokio = { version = "1.49", features = ["full"] }
 
 # QUIC protocol
-quinn = "0.11"
+quinn = { version = "0.11", default-features = false, features = [
+  "log",
+  "platform-verifier",
+  "runtime-tokio",
+  "rustls-aws-lc-rs",
+  "bloom",
+] }
 rustls = { version = "0.23", default-features = false, features = [
-  "ring",
+  "aws-lc-rs",
   "std",
 ] }
-rcgen = "0.14"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 bytes = "1.11"
 
 # Serialization

@@ -69,12 +69,6 @@ allow = [
 # Confidence threshold for license detection
 confidence-threshold = 0.8
 
-# Clarify licenses for crates that don't specify them correctly
-[[licenses.clarify]]
-name = "ring"
-expression = "MIT AND ISC AND OpenSSL"
-license-files = [{ path = "LICENSE", hash = 0xbd0eed23 }]
-
 # =============================================================================
 # Bans - Duplicate crate detection
 # =============================================================================

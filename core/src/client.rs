@@ -248,7 +248,7 @@ fn init_rustls_provider() {
         // Both Ok (freshly installed) and Err (already installed by another call)
         // are success cases — the provider is available either way.
         // We intentionally ignore the result since either outcome is acceptable.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         true
     });
 }

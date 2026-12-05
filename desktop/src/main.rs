@@ -1259,8 +1259,8 @@ fn main() {
     };
 
     // Explicitly select the Rustls crypto provider to avoid runtime ambiguity.
-    if let Err(err) = rustls::crypto::ring::default_provider().install_default() {
-        eprintln!("Failed to install rustls ring provider: {err:?}");
+    if let Err(err) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
+        eprintln!("Failed to install rustls aws-lc-rs provider: {err:?}");
     }
 
     // Keep debug diagnostics, but never let dependency logging leak remote
