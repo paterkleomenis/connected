@@ -242,6 +242,7 @@ impl App {
                                     "Name",
                                     div()
                                         .flex()
+                                        .w_full()
                                         .items_center()
                                         .justify_between()
                                         .gap(px(16.0))
@@ -349,6 +350,7 @@ impl App {
                                 "Save files to",
                                 div()
                                     .flex()
+                                    .w_full()
                                     .items_center()
                                     .gap(px(12.0))
                                     .child(path_field(theme, &download_dir))
@@ -379,6 +381,7 @@ impl App {
                                 "Peers can browse",
                                 div()
                                     .flex()
+                                    .w_full()
                                     .items_center()
                                     .gap(px(12.0))
                                     .child(path_field(theme, &shared_folder))
@@ -755,7 +758,14 @@ fn info_row(theme: &Theme, label: &'static str, control: impl IntoElement) -> im
                 .text_color(theme.text_secondary)
                 .child(label),
         )
-        .child(div().flex_1().min_w_0().child(control))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_1()
+                .min_w_0()
+                .child(control),
+        )
 }
 
 fn setting_item(theme: &Theme, row: AnyElement, hint_text: Option<&'static str>) -> AnyElement {
