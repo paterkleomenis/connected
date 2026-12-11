@@ -197,6 +197,14 @@ run-desktop:
 run-desktop-release:
     cargo run -p connected-desktop --release
 
+[doc("Run the GPUI desktop alpha")]
+run-desktop-gpui:
+    cargo run -p connected-desktop-gpui
+
+[doc("Type-check the GPUI desktop alpha")]
+check-gpui:
+    cargo check -p connected-desktop-gpui
+
 # TUI-specific commands (moved out of the workspace; crate lives elsewhere now)
 # All recipes below are commented out until the TUI crate is reinstated.
 #[doc("Run TUI application (debug)")]

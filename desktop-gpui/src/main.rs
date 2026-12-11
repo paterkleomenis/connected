@@ -1,0 +1,170 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The shared app runtime is being ported incrementally; not every action and
+// helper has a UI surface yet.
+#![allow(dead_code)]
+
+//! GPUI front-end for Connected (alpha).
+//!
+//! A native port of the Dioxus desktop UI. Discovery, pairing, transfers,
+//! clipboard, remote files, media, telephony and settings run through the same
+//! application controller as the shipping app.
+
+mod app;
+mod assets;
+mod autostart;
+mod components;
+mod controller;
+mod fs_provider;
+mod icons_data;
+mod ipc;
+#[cfg(target_os = "macos")]
+mod macos_media;
+mod mpris_server;
+mod remote_commands;
+mod remote_input;
+mod state;
+mod theme;
+mod tray;
+mod utils;
+mod views;
+#[cfg(target_os = "windows")]
+mod windows_audio;
+
+use std::sync::Arc;
+
+use components::input::{
+    Backspace, Copy, Cut, Delete, End, Home, Left, Paste, Right, SelectAll, SelectLeft,
+    SelectRight, ShowCharacterPalette, Submit,
+};
+use gpui::{
+    AppContext as _, Bounds, KeyBinding, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowOptions, actions, px, size,
+};
+#[cfg(target_os = "macos")]
+use gpui::{Menu, MenuItem, SystemMenuType};
+use gpui_platform::application;
+use tracing_subscriber::EnvFilter;
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+actions!(connected_menu, [Quit]);
+
+fn quit_connected(_: &Quit, _: &mut gpui::App) {
+    crate::ipc::quit_application();
+}
+
+#[cfg(target_os = "macos")]
+fn set_menus(cx: &mut gpui::App) {
+    cx.on_action(quit_connected);
+    cx.set_menus([Menu::new("Connected").items([
+        MenuItem::os_submenu("Services", SystemMenuType::Services),
+        MenuItem::separator(),
+        MenuItem::action("Quit Connected", Quit),
+    ])]);
+}
+
+fn main() {
+    // The alpha uses its own lock/socket namespace so it can be launched
+    // alongside the shipping Dioxus build during the transition.
+    let instance_name = std::env::var("CONNECTED_GPUI_INSTANCE")
+        .unwrap_or_else(|_| "connected-desktop-gpui-alpha".to_string());
+
+    let _instance = single_instance::SingleInstance::new(&instance_name).ok();
+    if let Some(instance) = &_instance
+        && !instance.is_single()
+    {
+        eprintln!("Another Connected instance is already running. Waking it up...");
+        ipc::send_wakeup_signal();
+        std::process::exit(0);
+    }
+
+    tracing_subscriber::fmt()
+        .with_env_filter(EnvFilter::new("info,enigo=off,gpui=warn"))
+        .init();
+
+    if let Err(err) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
+        eprintln!("Failed to install rustls aws-lc-rs provider: {err:?}");
+    }
+
+    ipc::initialize_wakeup_state();
+    ipc::start_wakeup_listener();
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    state::set_action_tx(tx);
+
+    std::thread::Builder::new()
+        .name("controller".into())
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("failed to build controller runtime");
+            runtime.block_on(controller::app_controller(rx));
+        })
+        .expect("failed to spawn controller thread");
+
+    let launched_from_autostart = std::env::args().any(|arg| arg == autostart::AUTOSTART_ARG);
+    let icon = app_icon();
+
+    application().with_assets(assets::Assets).run(move |cx| {
+        theme::init(cx);
+        #[cfg(target_os = "macos")]
+        set_menus(cx);
+        cx.bind_keys([
+            KeyBinding::new("backspace", Backspace, Some("TextInput")),
+            KeyBinding::new("delete", Delete, Some("TextInput")),
+            KeyBinding::new("left", Left, Some("TextInput")),
+            KeyBinding::new("right", Right, Some("TextInput")),
+            KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
+            KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
+            KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
+            KeyBinding::new("cmd-v", Paste, Some("TextInput")),
+            KeyBinding::new("cmd-c", Copy, Some("TextInput")),
+            KeyBinding::new("cmd-x", Cut, Some("TextInput")),
+            KeyBinding::new("home", Home, Some("TextInput")),
+            KeyBinding::new("end", End, Some("TextInput")),
+            KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
+            KeyBinding::new("enter", Submit, Some("TextInput")),
+        ]);
+
+        let bounds = Bounds::centered(None, size(px(1100.0), px(700.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(900.0), px(600.0))),
+            window_decorations: Some(WindowDecorations::Client),
+            window_background: background_appearance(),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Connected".into()),
+                appears_transparent: cfg!(any(target_os = "windows", target_os = "macos")),
+                traffic_light_position: None,
+            }),
+            app_id: Some("io.github.paterkleomenis.Connected".to_string()),
+            show: !launched_from_autostart,
+            icon,
+            ..Default::default()
+        };
+
+        cx.open_window(options, |window, cx| cx.new(|cx| app::App::new(window, cx)))
+            .detach_and_log_err(cx);
+
+        cx.activate(true);
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn background_appearance() -> WindowBackgroundAppearance {
+    WindowBackgroundAppearance::MicaBackdrop
+}
+
+#[cfg(not(target_os = "windows"))]
+fn background_appearance() -> WindowBackgroundAppearance {
+    WindowBackgroundAppearance::Blurred
+}
+
+fn app_icon() -> Option<Arc<image::RgbaImage>> {
+    let bytes = include_bytes!("../assets/logo.png");
+    image::load_from_memory(bytes)
+        .ok()
+        .map(|image| Arc::new(image.to_rgba8()))
+}

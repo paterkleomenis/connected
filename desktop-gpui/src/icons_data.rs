@@ -1,0 +1,169 @@
+// @generated from desktop/src/components/icon.rs by tools/extract_icons.py
+
+pub static ICONS: &[(&str, &[u8])] = &[
+    (
+        "icons/android.svg",
+        include_bytes!("../assets/icons/android.svg"),
+    ),
+    ("icons/ios.svg", include_bytes!("../assets/icons/ios.svg")),
+    (
+        "icons/linux.svg",
+        include_bytes!("../assets/icons/linux.svg"),
+    ),
+    (
+        "icons/windows.svg",
+        include_bytes!("../assets/icons/windows.svg"),
+    ),
+    (
+        "icons/macos.svg",
+        include_bytes!("../assets/icons/macos.svg"),
+    ),
+    (
+        "icons/tablet.svg",
+        include_bytes!("../assets/icons/tablet.svg"),
+    ),
+    (
+        "icons/desktop.svg",
+        include_bytes!("../assets/icons/desktop.svg"),
+    ),
+    (
+        "icons/laptop.svg",
+        include_bytes!("../assets/icons/laptop.svg"),
+    ),
+    ("icons/tv.svg", include_bytes!("../assets/icons/tv.svg")),
+    (
+        "icons/watch.svg",
+        include_bytes!("../assets/icons/watch.svg"),
+    ),
+    (
+        "icons/device-unknown.svg",
+        include_bytes!("../assets/icons/device-unknown.svg"),
+    ),
+    (
+        "icons/nav-devices.svg",
+        include_bytes!("../assets/icons/nav-devices.svg"),
+    ),
+    (
+        "icons/nav-settings.svg",
+        include_bytes!("../assets/icons/nav-settings.svg"),
+    ),
+    (
+        "icons/nav-clipboard.svg",
+        include_bytes!("../assets/icons/nav-clipboard.svg"),
+    ),
+    (
+        "icons/nav-transfers.svg",
+        include_bytes!("../assets/icons/nav-transfers.svg"),
+    ),
+    (
+        "icons/nav-files.svg",
+        include_bytes!("../assets/icons/nav-files.svg"),
+    ),
+    (
+        "icons/nav-media.svg",
+        include_bytes!("../assets/icons/nav-media.svg"),
+    ),
+    (
+        "icons/nav-phone.svg",
+        include_bytes!("../assets/icons/nav-phone.svg"),
+    ),
+    ("icons/file.svg", include_bytes!("../assets/icons/file.svg")),
+    (
+        "icons/folder.svg",
+        include_bytes!("../assets/icons/folder.svg"),
+    ),
+    ("icons/send.svg", include_bytes!("../assets/icons/send.svg")),
+    (
+        "icons/download.svg",
+        include_bytes!("../assets/icons/download.svg"),
+    ),
+    (
+        "icons/upload.svg",
+        include_bytes!("../assets/icons/upload.svg"),
+    ),
+    ("icons/sync.svg", include_bytes!("../assets/icons/sync.svg")),
+    (
+        "icons/refresh.svg",
+        include_bytes!("../assets/icons/refresh.svg"),
+    ),
+    ("icons/pair.svg", include_bytes!("../assets/icons/pair.svg")),
+    (
+        "icons/unpair.svg",
+        include_bytes!("../assets/icons/unpair.svg"),
+    ),
+    ("icons/back.svg", include_bytes!("../assets/icons/back.svg")),
+    (
+        "icons/close.svg",
+        include_bytes!("../assets/icons/close.svg"),
+    ),
+    (
+        "icons/check.svg",
+        include_bytes!("../assets/icons/check.svg"),
+    ),
+    (
+        "icons/warning.svg",
+        include_bytes!("../assets/icons/warning.svg"),
+    ),
+    (
+        "icons/error.svg",
+        include_bytes!("../assets/icons/error.svg"),
+    ),
+    (
+        "icons/arrow-right.svg",
+        include_bytes!("../assets/icons/arrow-right.svg"),
+    ),
+    (
+        "icons/paste.svg",
+        include_bytes!("../assets/icons/paste.svg"),
+    ),
+    ("icons/play.svg", include_bytes!("../assets/icons/play.svg")),
+    (
+        "icons/pause.svg",
+        include_bytes!("../assets/icons/pause.svg"),
+    ),
+    ("icons/next.svg", include_bytes!("../assets/icons/next.svg")),
+    (
+        "icons/previous.svg",
+        include_bytes!("../assets/icons/previous.svg"),
+    ),
+    (
+        "icons/volume-up.svg",
+        include_bytes!("../assets/icons/volume-up.svg"),
+    ),
+    (
+        "icons/volume-down.svg",
+        include_bytes!("../assets/icons/volume-down.svg"),
+    ),
+    (
+        "icons/music.svg",
+        include_bytes!("../assets/icons/music.svg"),
+    ),
+    (
+        "icons/fullscreen.svg",
+        include_bytes!("../assets/icons/fullscreen.svg"),
+    ),
+    ("icons/call.svg", include_bytes!("../assets/icons/call.svg")),
+    (
+        "icons/message.svg",
+        include_bytes!("../assets/icons/message.svg"),
+    ),
+    (
+        "icons/contact.svg",
+        include_bytes!("../assets/icons/contact.svg"),
+    ),
+    (
+        "icons/power.svg",
+        include_bytes!("../assets/icons/power.svg"),
+    ),
+    (
+        "icons/untrusted.svg",
+        include_bytes!("../assets/icons/untrusted.svg"),
+    ),
+    (
+        "icons/searching.svg",
+        include_bytes!("../assets/icons/searching.svg"),
+    ),
+    ("icons/star.svg", include_bytes!("../assets/icons/star.svg")),
+    ("icons/bell.svg", include_bytes!("../assets/icons/bell.svg")),
+    ("icons/logo.svg", include_bytes!("../assets/icons/logo.svg")),
+];

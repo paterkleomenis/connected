@@ -43,6 +43,9 @@ ignore = [
   # basic-toml unmaintained - transitive build dep of askama_derive via
   # uniffi_bindgen; current askama/uniffi releases have no replacement yet
   "RUSTSEC-2026-0374",
+  # ttf-parser is unmaintained; pulled in by GPUI's font stack
+  # (font-kit/resvg). No maintained drop-in replacement in GPUI 0.3.
+  "RUSTSEC-2026-0192",
 ]
 
 # =============================================================================

@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["core", "desktop", "ffi"]
+members = ["core", "desktop", "desktop-gpui", "ffi"]
+# The GPUI front-end is an alpha and needs a GPU/Vulkan toolchain, so it is a
+# workspace member but opted out of bare `cargo build` / release pipelines
+# until it reaches parity.
+default-members = ["core", "desktop", "ffi"]
 
 [profile.dev]
 opt-level = 0

@@ -1,0 +1,1595 @@
+use connected_core::error::is_transient_io_error;
+use connected_core::filesystem::FsEntry;
+use connected_core::telephony::{CallLogEntry, Contact, Conversation, SmsMessage};
+use connected_core::{Device, MediaState, UpdateInfo};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+#[cfg(windows)]
+use std::os::windows::ffi::OsStrExt;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+use std::panic::Location;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(windows)]
+use windows::Win32::Storage::FileSystem::{
+    MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
+};
+#[cfg(windows)]
+use windows::core::PCWSTR;
+
+/// Counter for tracking poison recovery events (useful for telemetry/debugging)
+static POISON_RECOVERY_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+/// Extension trait for `Mutex` that handles poisoning gracefully.
+///
+/// When a thread panics while holding a `std::sync::Mutex`, the lock becomes
+/// "poisoned" and all subsequent `lock()` calls return `Err`.  Without
+/// recovery this causes a cascade of panics across every thread that touches
+/// the same mutex.
+///
+/// **Debug builds:** panic immediately so the root-cause bug surfaces early.
+/// **Release builds:** recover the inner data and continue.  The data may be
+/// in an inconsistent state, so the recovery counter should be monitored.
+///
+/// All methods are annotated with `#[track_caller]` so the log messages
+/// report the *caller's* source location rather than this trait impl.
+pub trait LockOrRecover<T> {
+    fn lock_or_recover(&self) -> std::sync::MutexGuard<'_, T>;
+}
+
+impl<T> LockOrRecover<T> for Mutex<T> {
+    #[track_caller]
+    fn lock_or_recover(&self) -> std::sync::MutexGuard<'_, T> {
+        match self.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                // A thread panicked while holding the lock.
+                // This indicates a serious bug — data may be inconsistent.
+                let count = POISON_RECOVERY_COUNT.fetch_add(1, Ordering::Relaxed) + 1;
+                let caller = Location::caller();
+
+                tracing::error!(
+                    "Mutex was poisoned (recovery #{count})! A panic occurred while \
+                     holding the lock. Data may be inconsistent. \
+                     Caller: {file}:{line}",
+                    count = count,
+                    file = caller.file(),
+                    line = caller.line(),
+                );
+
+                // In debug builds, fail loudly to surface the bug early.
+                #[cfg(debug_assertions)]
+                {
+                    let _ = poisoned;
+                    tracing::error!("Backtrace: {:?}", std::backtrace::Backtrace::capture());
+                    panic!(
+                        "Mutex poisoned at {}:{} — failing in debug mode to surface the \
+                         underlying bug (recovery #{})",
+                        caller.file(),
+                        caller.line(),
+                        count,
+                    );
+                }
+
+                // In release builds, recover to prevent cascading panics.
+                #[cfg(not(debug_assertions))]
+                {
+                    tracing::warn!(
+                        "Recovering from poisoned mutex in release mode (recovery #{count}, \
+                         caller: {file}:{line}). Application state may be inconsistent.",
+                        count = count,
+                        file = caller.file(),
+                        line = caller.line(),
+                    );
+                    poisoned.into_inner()
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Persistent Settings
+// ============================================================================
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeModeSetting {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub clipboard_sync_enabled: bool,
+    pub media_enabled: bool,
+    pub remote_commands_enabled: bool,
+    /// Accept keyboard/pointer input from paired phones.
+    pub remote_input_enabled: bool,
+    /// xdg-desktop-portal restore token for the remote-input session. The
+    /// portal refuses to remember approval without this, which would prompt on
+    /// every launch.
+    pub remote_input_restore_token: Option<String>,
+    pub auto_sync_messages: bool,
+    pub auto_sync_calls: bool,
+    pub auto_sync_contacts: bool,
+    pub notifications_enabled: bool,
+    pub show_tray_icon: bool,
+    pub autostart_enabled: bool,
+    pub pairing_mode_enabled: bool,
+    pub theme_mode: ThemeModeSetting,
+    /// Native window blur (GNOME 51+ Wayland). Harmless elsewhere.
+    pub blur_enabled: bool,
+    /// 0-100: how much of the blurred background shows through.
+    pub blur_strength: u8,
+    pub device_name: Option<String>,
+    pub saved_devices: HashMap<String, SavedDeviceInfo>,
+    pub download_directory: Option<String>,
+    pub shared_folder: Option<String>,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            clipboard_sync_enabled: true,
+            media_enabled: true,
+            remote_commands_enabled: false,
+            remote_input_enabled: false,
+            remote_input_restore_token: None,
+            auto_sync_messages: true,
+            auto_sync_calls: true,
+            auto_sync_contacts: true,
+            notifications_enabled: true,
+            show_tray_icon: true,
+            autostart_enabled: false,
+            // Discoverability is opt-out but must PERSIST: silently re-enabling
+            // it on every launch defeated the user's security choice.
+            pairing_mode_enabled: true,
+            theme_mode: ThemeModeSetting::System,
+            blur_enabled: true,
+            // Readable frosted glass that still shows the blurred backdrop.
+            blur_strength: 40,
+            device_name: None,
+            saved_devices: HashMap::new(),
+            download_directory: None,
+            shared_folder: None,
+        }
+    }
+}
+
+static APP_SETTINGS: OnceLock<Arc<Mutex<AppSettings>>> = OnceLock::new();
+
+fn get_settings_path() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("connected")
+        .join("settings.json")
+}
+
+/// Retry an I/O operation up to 5 times on transient Windows errors, with
+/// linear back-off (150ms, 300ms, 450ms, 600ms, 750ms).
+///
+/// On non-Windows platforms the transient error codes (5, 32) never occur,
+/// so the retry logic is effectively a no-op pass-through.
+fn retry_io<F>(mut op: F) -> std::io::Result<()>
+where
+    F: FnMut() -> std::io::Result<()>,
+{
+    const MAX_RETRIES: u32 = 5;
+    const BASE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
+    let mut last_err = None;
+    for attempt in 0..=MAX_RETRIES {
+        match op() {
+            Ok(()) => return Ok(()),
+            Err(e) if is_transient_io_error(&e) && attempt < MAX_RETRIES => {
+                tracing::warn!(
+                    "Transient I/O error (attempt {}/{}): {}",
+                    attempt + 1,
+                    MAX_RETRIES,
+                    e
+                );
+                std::thread::sleep(BASE_DELAY * (attempt + 1));
+                last_err = Some(e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| {
+        std::io::Error::other("I/O retry exhausted without an underlying error")
+    }))
+}
+
+/// Replace a file atomically on every supported platform.
+///
+/// `std::fs::rename` replaces an existing destination on Unix, but normally
+/// fails with `ERROR_ALREADY_EXISTS` on Windows. `MoveFileExW` provides the
+/// equivalent replace semantics there and also asks Windows to flush the
+/// metadata update.
+#[allow(unsafe_code)]
+fn replace_file(tmp_path: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        let from: Vec<u16> = tmp_path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let to: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        unsafe {
+            MoveFileExW(
+                PCWSTR(from.as_ptr()),
+                PCWSTR(to.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))
+    }
+
+    #[cfg(not(windows))]
+    {
+        fs::rename(tmp_path, path)
+    }
+}
+
+pub fn load_settings() -> AppSettings {
+    let path = get_settings_path();
+    if path.exists() {
+        match fs::read_to_string(&path) {
+            Ok(contents) => match serde_json::from_str(&contents) {
+                Ok(settings) => return settings,
+                Err(e) => {
+                    // Back up the corrupt file instead of silently overwriting it
+                    // on next save — losing paired-device names/preferences with no
+                    // trace made recovery impossible.
+                    tracing::error!(
+                        "Corrupt settings file ({}); backing up and resetting to defaults",
+                        e
+                    );
+                    let ts = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let backup = path.with_extension(format!("json.corrupt.{}", ts));
+                    if let Err(be) = fs::rename(&path, &backup) {
+                        tracing::warn!("Failed to back up corrupt settings file: {}", be);
+                    }
+                }
+            },
+            Err(e) => tracing::warn!("Failed to read settings file: {}", e),
+        }
+    }
+    AppSettings::default()
+}
+
+pub fn save_settings(settings: &AppSettings) {
+    let path = get_settings_path();
+    if let Some(parent) = path.parent()
+        && let Err(e) = fs::create_dir_all(parent)
+    {
+        tracing::error!("Failed to create settings directory: {}", e);
+        return;
+    }
+    let json = match serde_json::to_string_pretty(settings) {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::error!("Failed to serialize settings: {}", e);
+            return;
+        }
+    };
+
+    // Atomic write: write to temp file, set permissions, then rename.
+    // This prevents a half-written settings file if the process crashes mid-write.
+    //
+    // We intentionally skip fsync for settings: it is non-critical data and
+    // the atomic rename already provides crash consistency (either the old or
+    // the new version survives).
+    let tmp_path = path.with_extension("json.tmp");
+    if let Err(e) = retry_io(|| fs::write(&tmp_path, &json)) {
+        tracing::error!("Failed to write settings temp file: {}", e);
+        return;
+    }
+
+    // Restrict permissions to owner-only (0600) to protect settings data.
+    // On Windows the parent directory already has a restrictive ACL.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = fs::Permissions::from_mode(0o600);
+        if let Err(e) = fs::set_permissions(&tmp_path, perms) {
+            tracing::warn!("Failed to set permissions on settings temp file: {}", e);
+        }
+    }
+
+    if let Err(e) = retry_io(|| replace_file(&tmp_path, &path)) {
+        tracing::error!("Failed to rename settings temp file: {}", e);
+    }
+}
+
+pub fn get_app_settings() -> &'static Arc<Mutex<AppSettings>> {
+    APP_SETTINGS.get_or_init(|| Arc::new(Mutex::new(load_settings())))
+}
+
+/// Serializes settings-file writers so concurrent updates cannot interleave.
+static SETTINGS_SAVE_LOCK: OnceLock<Arc<Mutex<()>>> = OnceLock::new();
+static SETTINGS_SAVE_PENDING: AtomicBool = AtomicBool::new(false);
+static SETTINGS_SAVE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub fn update_setting<F: FnOnce(&mut AppSettings)>(f: F) {
+    let settings = get_app_settings();
+    // Apply the mutation under the state lock, then hand the file write to a
+    // background thread:
+    //   1. retry sleeps (up to ~3.75s on Windows AV contention) never block
+    //      the caller — previously this froze the UI/render thread;
+    //   2. re-snapshotting *at write time* under the save lock means the file
+    //      always contains ALL applied changes, fixing the lost-update race
+    //      where two concurrent toggles each wrote stale full snapshots.
+    {
+        let mut guard = settings.lock_or_recover();
+        f(&mut guard);
+    }
+    SETTINGS_SAVE_GENERATION.fetch_add(1, Ordering::AcqRel);
+
+    // Coalesce bursts of setting changes into one writer thread. The previous
+    // implementation created one OS thread per UI update, which could create
+    // hundreds of threads while a control was being dragged or toggled.
+    if SETTINGS_SAVE_PENDING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    let save_lock = SETTINGS_SAVE_LOCK.get_or_init(|| Arc::new(Mutex::new(())));
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let generation = SETTINGS_SAVE_GENERATION.load(Ordering::Acquire);
+            let latest = get_app_settings().lock_or_recover().clone();
+            let _guard = save_lock.lock_or_recover();
+            save_settings(&latest);
+            drop(_guard);
+
+            if SETTINGS_SAVE_GENERATION.load(Ordering::Acquire) == generation {
+                SETTINGS_SAVE_PENDING.store(false, Ordering::Release);
+                // Close the race where an update arrives immediately after the
+                // equality check: either that updater starts a new worker, or this
+                // worker claims the pending state and performs another save.
+                if SETTINGS_SAVE_GENERATION.load(Ordering::Acquire) != generation
+                    && !SETTINGS_SAVE_PENDING.swap(true, Ordering::AcqRel)
+                {
+                    continue;
+                }
+                break;
+            }
+        }
+    });
+}
+
+/// Persist the latest in-memory settings before application shutdown.
+pub fn flush_settings() {
+    let save_lock = SETTINGS_SAVE_LOCK.get_or_init(|| Arc::new(Mutex::new(())));
+    let _guard = save_lock.lock_or_recover();
+    let latest = get_app_settings().lock_or_recover().clone();
+    save_settings(&latest);
+}
+
+/// Set once the controller has finished shutdown cleanup (transfer
+/// cancellation + settings flush) so `quit_application` can exit
+/// deterministically instead of sleeping a fixed duration and hoping.
+static SHUTDOWN_COMPLETE: AtomicBool = AtomicBool::new(false);
+
+pub fn shutdown_complete() -> &'static AtomicBool {
+    &SHUTDOWN_COMPLETE
+}
+
+pub fn mark_shutdown_complete() {
+    SHUTDOWN_COMPLETE.store(true, Ordering::Release);
+}
+
+pub fn get_saved_devices_setting() -> HashMap<String, SavedDeviceInfo> {
+    get_app_settings().lock_or_recover().saved_devices.clone()
+}
+
+pub fn save_device_to_settings(device_id: String, info: SavedDeviceInfo) {
+    update_setting(|s| {
+        s.saved_devices.insert(device_id, info);
+    });
+}
+
+pub fn remove_device_from_settings(device_id: &str) {
+    update_setting(|s| {
+        s.saved_devices.remove(device_id);
+    });
+}
+
+// ============================================================================
+// Data Models
+// ============================================================================
+
+use connected_core::DeviceType;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub name: String,
+    pub ip: String,
+    pub port: u16,
+    pub device_type: DeviceType,
+    pub is_trusted: bool,
+    pub is_pending: bool,
+}
+
+impl From<Device> for DeviceInfo {
+    fn from(d: Device) -> Self {
+        Self {
+            id: d.id,
+            name: d.name,
+            ip: d.ip.to_string(),
+            port: d.port,
+            device_type: d.device_type,
+            is_trusted: false,
+            is_pending: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TransferStatus {
+    Idle,
+    Pending {
+        transfer_id: String,
+        filename: String,
+        from_device: String,
+    },
+    Starting {
+        filename: String,
+    },
+    InProgress {
+        filename: String,
+        percent: f32,
+    },
+    Completed {
+        filename: String,
+    },
+    Failed {
+        error: String,
+    },
+    Cancelled {
+        filename: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Notification {
+    pub id: u64,
+    pub title: String,
+    pub message: String,
+    pub icon: &'static str,
+    pub timestamp: std::time::Instant,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PairingRequest {
+    pub fingerprint: String,
+    pub device_name: String,
+    pub device_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FileTransferRequest {
+    pub id: String,
+    pub filename: String,
+    pub size: u64,
+    pub from_device: String,
+    pub from_fingerprint: String,
+    pub timestamp: std::time::Instant,
+}
+
+// ============================================================================
+// Global Stores
+// ============================================================================
+
+static DEVICES: OnceLock<Arc<Mutex<HashMap<String, DeviceInfo>>>> = OnceLock::new();
+static ACTION_TX: OnceLock<tokio::sync::mpsc::UnboundedSender<crate::controller::AppAction>> =
+    OnceLock::new();
+/// Wakes the UI poller immediately when remote state changes, so event-driven
+/// updates (pairing requests, notifications, transfer requests) don't wait for
+/// the next periodic poll tick.
+static UI_WAKE: OnceLock<tokio::sync::Notify> = OnceLock::new();
+
+pub fn ui_wake() -> &'static tokio::sync::Notify {
+    UI_WAKE.get_or_init(tokio::sync::Notify::new)
+}
+
+pub fn notify_ui_state_changed() {
+    ui_wake().notify_one();
+}
+
+pub fn set_action_tx(tx: tokio::sync::mpsc::UnboundedSender<crate::controller::AppAction>) {
+    let _ = ACTION_TX.set(tx);
+}
+
+pub fn send_action(action: crate::controller::AppAction) {
+    if let Some(tx) = ACTION_TX.get() {
+        let _ = tx.send(action);
+    }
+}
+static SELECTED_DEVICE: OnceLock<Arc<Mutex<Option<DeviceInfo>>>> = OnceLock::new();
+static TRANSFER_STATUS: OnceLock<Arc<Mutex<TransferStatus>>> = OnceLock::new();
+/// Track the current active outgoing file transfer ID (for cancellation).
+static ACTIVE_OUTGOING_TRANSFER_ID: OnceLock<Arc<Mutex<Option<String>>>> = OnceLock::new();
+/// Track the current active incoming file transfer ID (for cancellation).
+static ACTIVE_INCOMING_TRANSFER_ID: OnceLock<Arc<Mutex<Option<String>>>> = OnceLock::new();
+static NOTIFICATIONS: OnceLock<Arc<Mutex<Vec<Notification>>>> = OnceLock::new();
+static NOTIFICATION_COUNTER: OnceLock<Arc<Mutex<u64>>> = OnceLock::new();
+static LAST_CLIPBOARD: OnceLock<Arc<Mutex<String>>> = OnceLock::new();
+static LAST_REMOTE_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
+/// Stores the actual content of the last clipboard received from a remote device.
+/// Used to prevent echo loops where we'd re-broadcast clipboard content we just received.
+static LAST_REMOTE_CLIPBOARD_CONTENT: OnceLock<Arc<Mutex<String>>> = OnceLock::new();
+static PAIRING_REQUESTS: OnceLock<Arc<Mutex<Vec<PairingRequest>>>> = OnceLock::new();
+static PENDING_PAIRINGS: OnceLock<Arc<Mutex<HashSet<String>>>> = OnceLock::new();
+static FILE_TRANSFER_REQUESTS: OnceLock<Arc<Mutex<HashMap<String, FileTransferRequest>>>> =
+    OnceLock::new();
+static AUTO_ACCEPT_FINGERPRINTS: OnceLock<Arc<Mutex<HashMap<String, std::time::Instant>>>> =
+    OnceLock::new();
+static TRANSFER_FILE_PATHS: OnceLock<Arc<Mutex<HashMap<String, std::path::PathBuf>>>> =
+    OnceLock::new();
+static REMOTE_FILES: OnceLock<Arc<Mutex<Option<Vec<FsEntry>>>>> = OnceLock::new();
+static REMOTE_PATH: OnceLock<Arc<Mutex<String>>> = OnceLock::new();
+static REMOTE_FILES_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
+static REMOTE_SEARCH: OnceLock<Arc<Mutex<RemoteSearchState>>> = OnceLock::new();
+static REMOTE_SEARCH_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
+static PREVIEW_DATA: OnceLock<Arc<Mutex<Option<PreviewData>>>> = OnceLock::new();
+
+/// Timestamp of the last preview-data change. Lets the UI detect updates
+/// without cloning the (potentially multi-MB) payload every poll tick.
+static PREVIEW_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
+
+pub fn get_preview_update() -> &'static Arc<Mutex<std::time::Instant>> {
+    PREVIEW_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
+}
+static MEDIA_ENABLED: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
+static PAIRING_MODE: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
+static CURRENT_MEDIA: OnceLock<Arc<Mutex<Option<RemoteMedia>>>> = OnceLock::new();
+static LAST_REMOTE_MEDIA_DEVICE_ID: OnceLock<Arc<Mutex<Option<String>>>> = OnceLock::new();
+static THUMBNAILS: OnceLock<ThumbnailsMap> = OnceLock::new();
+static THUMBNAILS_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
+static UPDATE_INFO: OnceLock<Arc<Mutex<Option<UpdateInfo>>>> = OnceLock::new();
+static SDK_INITIALIZED: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
+static DISCOVERY_ACTIVE: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
+
+type ThumbnailsMap = Arc<Mutex<HashMap<String, Vec<u8>>>>;
+type MessagesMap = Arc<Mutex<HashMap<String, Vec<SmsMessage>>>>;
+
+// Telephony state
+static PHONE_CONTACTS: OnceLock<Arc<Mutex<Vec<Contact>>>> = OnceLock::new();
+static PHONE_CONVERSATIONS: OnceLock<Arc<Mutex<Vec<Conversation>>>> = OnceLock::new();
+static PHONE_MESSAGES: OnceLock<MessagesMap> = OnceLock::new();
+static PHONE_CALL_LOG: OnceLock<Arc<Mutex<Vec<CallLogEntry>>>> = OnceLock::new();
+static PHONE_DATA_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
+
+// Track which device's phone data we have cached
+static PHONE_DATA_DEVICE_ID: OnceLock<Arc<Mutex<Option<String>>>> = OnceLock::new();
+// Track if initial sync has been done for each category
+static PHONE_SYNC_DONE: OnceLock<Arc<Mutex<PhoneSyncState>>> = OnceLock::new();
+
+#[derive(Debug, Clone, Default)]
+pub struct PhoneSyncState {
+    pub messages_synced: bool,
+    pub calls_synced: bool,
+    pub contacts_synced: bool,
+}
+
+pub fn get_sdk_initialized() -> &'static Arc<Mutex<bool>> {
+    SDK_INITIALIZED.get_or_init(|| Arc::new(Mutex::new(false)))
+}
+
+pub fn set_sdk_initialized(value: bool) {
+    *get_sdk_initialized().lock_or_recover() = value;
+}
+
+pub fn is_sdk_initialized() -> bool {
+    *get_sdk_initialized().lock_or_recover()
+}
+
+pub fn get_discovery_active() -> &'static Arc<Mutex<bool>> {
+    DISCOVERY_ACTIVE.get_or_init(|| Arc::new(Mutex::new(false)))
+}
+
+pub fn set_discovery_active(value: bool) {
+    *get_discovery_active().lock_or_recover() = value;
+}
+
+pub fn is_discovery_active() -> bool {
+    *get_discovery_active().lock_or_recover()
+}
+
+pub fn get_media_enabled() -> &'static Arc<Mutex<bool>> {
+    MEDIA_ENABLED.get_or_init(|| {
+        // Initialize from persistent settings
+        let settings = load_settings();
+        Arc::new(Mutex::new(settings.media_enabled))
+    })
+}
+
+static REMOTE_COMMANDS_ENABLED: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
+
+pub fn get_remote_commands_enabled() -> &'static Arc<Mutex<bool>> {
+    REMOTE_COMMANDS_ENABLED.get_or_init(|| {
+        // Initialize from persistent settings
+        let settings = load_settings();
+        Arc::new(Mutex::new(settings.remote_commands_enabled))
+    })
+}
+
+pub fn get_pairing_mode_state() -> &'static Arc<Mutex<bool>> {
+    PAIRING_MODE.get_or_init(|| Arc::new(Mutex::new(true)))
+}
+
+pub fn set_pairing_mode_state(enabled: bool) {
+    *get_pairing_mode_state().lock_or_recover() = enabled;
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RemoteMedia {
+    pub state: MediaState,
+    pub source_device_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedDeviceInfo {
+    pub name: String,
+    pub ip: String,
+    pub port: u16,
+    pub device_type: DeviceType,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreviewData {
+    pub filename: String,
+    pub mime_type: String,
+    pub data: Vec<u8>,
+}
+
+pub fn get_devices_store() -> &'static Arc<Mutex<HashMap<String, DeviceInfo>>> {
+    DEVICES.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+}
+
+/// Return the currently *active* (online, trusted, non-pending) devices.
+/// Offline devices are represented in the store with `ip == "0.0.0.0"`, so an
+/// empty/placeholder IP means the device is not currently reachable.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub fn get_active_devices() -> Vec<DeviceInfo> {
+    get_devices_store()
+        .lock_or_recover()
+        .values()
+        .filter(|d| d.is_trusted && !d.is_pending && !d.ip.is_empty() && d.ip != "0.0.0.0")
+        .cloned()
+        .collect()
+}
+
+/// Resolve a device id by display name, preferring a reachable entry.
+///
+/// Names are not unique in the store: trusted-but-offline devices linger with
+/// `ip == "0.0.0.0"` and a stale port, so an unfiltered name match can bind to
+/// a dead entry and silently drop media commands as "offline".
+pub fn find_device_id_by_name(name: &str) -> Option<String> {
+    pick_device_id_by_name(&get_devices_store().lock_or_recover(), name)
+}
+
+fn pick_device_id_by_name(store: &HashMap<String, DeviceInfo>, name: &str) -> Option<String> {
+    store
+        .values()
+        .find(|d| d.name == name && d.ip != "0.0.0.0")
+        .or_else(|| store.values().find(|d| d.name == name))
+        .map(|d| d.id.clone())
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub fn get_selected_device() -> Option<DeviceInfo> {
+    SELECTED_DEVICE
+        .get_or_init(|| Arc::new(Mutex::new(None)))
+        .lock_or_recover()
+        .clone()
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+pub fn get_default_device() -> Option<DeviceInfo> {
+    if let Some(selected) = get_selected_device() {
+        return Some(selected);
+    }
+
+    // Prefer a device that is currently reachable (online, trusted, non-pending).
+    // Trusted-but-offline devices also live in the store with `ip == "0.0.0.0"`
+    // and a stale port, so an unfiltered scan could otherwise resolve to an
+    // unreachable device and leave sends hanging silently.
+    if let Some(device) = get_active_devices().into_iter().next() {
+        return Some(device);
+    }
+
+    // Fallback to the first trusted device in active stores
+    if let Some(device) = get_devices_store()
+        .lock_or_recover()
+        .values()
+        .find(|d| d.is_trusted)
+        .cloned()
+    {
+        return Some(device);
+    }
+
+    // If no active device, fallback to the first saved device from settings
+    get_saved_devices_setting()
+        .into_iter()
+        .next()
+        .map(|(id, info)| DeviceInfo {
+            id,
+            name: info.name,
+            ip: info.ip,
+            port: info.port,
+            device_type: info.device_type,
+            is_trusted: true,
+            is_pending: false,
+        })
+}
+
+pub fn set_selected_device(device: Option<DeviceInfo>) {
+    let mut guard = SELECTED_DEVICE
+        .get_or_init(|| Arc::new(Mutex::new(None)))
+        .lock_or_recover();
+    *guard = device;
+}
+
+pub fn get_transfer_status() -> &'static Arc<Mutex<TransferStatus>> {
+    TRANSFER_STATUS.get_or_init(|| Arc::new(Mutex::new(TransferStatus::Idle)))
+}
+
+pub fn get_active_outgoing_transfer_id() -> &'static Arc<Mutex<Option<String>>> {
+    ACTIVE_OUTGOING_TRANSFER_ID.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
+pub fn set_active_outgoing_transfer_id(id: Option<String>) {
+    *get_active_outgoing_transfer_id().lock_or_recover() = id;
+}
+
+pub fn get_active_incoming_transfer_id() -> &'static Arc<Mutex<Option<String>>> {
+    ACTIVE_INCOMING_TRANSFER_ID.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
+pub fn set_active_incoming_transfer_id(id: Option<String>) {
+    *get_active_incoming_transfer_id().lock_or_recover() = id;
+}
+
+// ---------------------------------------------------------------------------
+// Live-transfer registries.
+//
+// The single "active" slots above are overwritten by every new transfer, so
+// with concurrent transfers the Cancel action could only ever reach the most
+// recent one. These sets track EVERY live transfer id (inserted on
+// TransferStarting, removed on Completed/Failed/Cancelled) and are the source
+// of truth for cancellation.
+// ---------------------------------------------------------------------------
+
+static LIVE_OUTGOING_TRANSFER_IDS: OnceLock<Arc<Mutex<std::collections::HashSet<String>>>> =
+    OnceLock::new();
+static LIVE_INCOMING_TRANSFER_IDS: OnceLock<Arc<Mutex<std::collections::HashSet<String>>>> =
+    OnceLock::new();
+
+pub fn get_live_outgoing_transfer_ids() -> &'static Arc<Mutex<std::collections::HashSet<String>>> {
+    LIVE_OUTGOING_TRANSFER_IDS
+        .get_or_init(|| Arc::new(Mutex::new(std::collections::HashSet::new())))
+}
+
+pub fn get_live_incoming_transfer_ids() -> &'static Arc<Mutex<std::collections::HashSet<String>>> {
+    LIVE_INCOMING_TRANSFER_IDS
+        .get_or_init(|| Arc::new(Mutex::new(std::collections::HashSet::new())))
+}
+
+/// Set transfer status with auto-reset after completion or failure.
+/// After Completed, Failed, or Cancelled status, automatically resets to Idle after a delay.
+pub fn set_transfer_status(status: TransferStatus) {
+    let should_auto_reset = matches!(
+        status,
+        TransferStatus::Completed { .. }
+            | TransferStatus::Failed { .. }
+            | TransferStatus::Cancelled { .. }
+    );
+
+    *get_transfer_status().lock_or_recover() = status;
+
+    if should_auto_reset {
+        // Use tokio timer instead of std::thread for better resource management
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            let mut guard = get_transfer_status().lock_or_recover();
+            // Only reset if still in Completed, Failed, or Cancelled state (not if a new transfer started)
+            if matches!(
+                *guard,
+                TransferStatus::Completed { .. }
+                    | TransferStatus::Failed { .. }
+                    | TransferStatus::Cancelled { .. }
+            ) {
+                *guard = TransferStatus::Idle;
+            }
+        });
+    }
+}
+
+pub fn get_notifications() -> &'static Arc<Mutex<Vec<Notification>>> {
+    NOTIFICATIONS.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
+}
+
+pub fn get_notification_counter() -> &'static Arc<Mutex<u64>> {
+    NOTIFICATION_COUNTER.get_or_init(|| Arc::new(Mutex::new(0)))
+}
+
+pub fn get_last_clipboard() -> &'static Arc<Mutex<String>> {
+    LAST_CLIPBOARD.get_or_init(|| Arc::new(Mutex::new(String::new())))
+}
+
+pub fn get_last_remote_update() -> &'static Arc<Mutex<std::time::Instant>> {
+    LAST_REMOTE_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
+}
+
+pub fn get_last_remote_clipboard_content() -> &'static Arc<Mutex<String>> {
+    LAST_REMOTE_CLIPBOARD_CONTENT.get_or_init(|| Arc::new(Mutex::new(String::new())))
+}
+
+pub fn set_last_remote_clipboard_content(content: String) {
+    *get_last_remote_clipboard_content().lock_or_recover() = content;
+}
+
+pub fn get_pairing_requests() -> &'static Arc<Mutex<Vec<PairingRequest>>> {
+    PAIRING_REQUESTS.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
+}
+
+pub fn get_pending_pairings() -> &'static Arc<Mutex<HashSet<String>>> {
+    PENDING_PAIRINGS.get_or_init(|| Arc::new(Mutex::new(HashSet::new())))
+}
+
+pub fn get_file_transfer_requests() -> &'static Arc<Mutex<HashMap<String, FileTransferRequest>>> {
+    FILE_TRANSFER_REQUESTS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+}
+
+pub fn get_auto_accept_fingerprints() -> &'static Arc<Mutex<HashMap<String, std::time::Instant>>> {
+    AUTO_ACCEPT_FINGERPRINTS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+}
+
+pub fn set_auto_accept_fingerprint(fingerprint: String) {
+    let mut store = get_auto_accept_fingerprints().lock_or_recover();
+    store.insert(fingerprint, std::time::Instant::now());
+}
+
+pub fn is_auto_accept_enabled(fingerprint: &str) -> bool {
+    let mut store = get_auto_accept_fingerprints().lock_or_recover();
+    if let Some(timestamp) = store.get(fingerprint) {
+        // Auto-accept expires after 30 seconds of inactivity
+        if timestamp.elapsed() < std::time::Duration::from_secs(30) {
+            // Update timestamp to extend window on activity
+            store.insert(fingerprint.to_string(), std::time::Instant::now());
+            return true;
+        } else {
+            store.remove(fingerprint);
+        }
+    }
+    false
+}
+
+pub fn get_current_media() -> &'static Arc<Mutex<Option<RemoteMedia>>> {
+    CURRENT_MEDIA.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
+pub fn get_last_remote_media_device_id() -> &'static Arc<Mutex<Option<String>>> {
+    LAST_REMOTE_MEDIA_DEVICE_ID.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
+pub fn add_file_transfer_request(request: FileTransferRequest) {
+    let mut requests = get_file_transfer_requests().lock_or_recover();
+    requests.insert(request.id.clone(), request);
+    drop(requests);
+    notify_ui_state_changed();
+}
+
+pub fn remove_file_transfer_request(id: &str) -> Option<FileTransferRequest> {
+    let mut requests = get_file_transfer_requests().lock_or_recover();
+    let removed = requests.remove(id);
+    drop(requests);
+    notify_ui_state_changed();
+    removed
+}
+
+/// Cleanup old transfer requests that have been pending for too long (5 minutes).
+/// This prevents unbounded growth of the transfer requests map.
+pub fn cleanup_old_transfer_requests() {
+    let mut requests = get_file_transfer_requests().lock_or_recover();
+    let now = std::time::Instant::now();
+    let timeout = std::time::Duration::from_secs(300); // 5 minutes
+    requests.retain(|_, req| now.duration_since(req.timestamp) < timeout);
+}
+
+pub fn add_notification(title: &str, message: &str, icon: &'static str) {
+    if (cfg!(target_os = "linux") || cfg!(target_os = "windows"))
+        && !get_notifications_enabled_setting()
+    {
+        return;
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    {
+        if get_notifications_enabled_setting() {
+            let summary = title.to_string();
+            let body = format!("{} {}", icon, message);
+            std::thread::spawn(move || {
+                if let Err(e) = notify_rust::Notification::new()
+                    .summary(&summary)
+                    .body(&body)
+                    .urgency(notify_rust::Urgency::Critical)
+                    .timeout(notify_rust::Timeout::Never)
+                    .show()
+                {
+                    tracing::warn!("Failed to show system notification: {}", e);
+                }
+            });
+        }
+    }
+
+    let mut counter = get_notification_counter().lock_or_recover();
+    *counter += 1;
+    let id = *counter;
+    drop(counter);
+
+    let notification = Notification {
+        id,
+        title: title.to_string(),
+        message: message.to_string(),
+        icon,
+        timestamp: std::time::Instant::now(),
+    };
+
+    let mut notifications = get_notifications().lock_or_recover();
+    notifications.push(notification);
+    // Keep only last 5 notifications
+    if notifications.len() > 5 {
+        notifications.remove(0);
+    }
+    drop(notifications);
+    notify_ui_state_changed();
+}
+
+#[cfg(target_os = "linux")]
+fn open_file_with_system(path: &std::path::Path) {
+    if let Err(e) = std::process::Command::new("xdg-open").arg(path).spawn() {
+        tracing::warn!("Failed to open received file {}: {}", path.display(), e);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn open_file_with_system(path: &std::path::Path) {
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    // Security: previously this went through `cmd /C start "" "<path>"`, which
+    // allowed quote-escaping out of the quoting for peer-influenced filenames
+    // (command injection). `explorer.exe <path>` passes the path as a single
+    // argv entry — no shell interpretation — and opens files with their
+    // default handler / folders in an Explorer window.
+    if let Err(e) = std::process::Command::new("explorer.exe")
+        .creation_flags(CREATE_NO_WINDOW)
+        .arg(path)
+        .spawn()
+    {
+        tracing::warn!("Failed to open received file {}: {}", path.display(), e);
+    }
+}
+
+pub fn add_open_file_notification(
+    title: &str,
+    message: &str,
+    icon: &'static str,
+    file_path: &std::path::Path,
+) {
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    let _ = file_path;
+
+    if (cfg!(target_os = "linux") || cfg!(target_os = "windows"))
+        && !get_notifications_enabled_setting()
+    {
+        return;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if get_notifications_enabled_setting() {
+            let summary = title.to_string();
+            let body = format!("{} {}", icon, message);
+            let path = file_path.to_path_buf();
+            std::thread::spawn(move || {
+                match notify_rust::Notification::new()
+                    .summary(&summary)
+                    .body(&body)
+                    .urgency(notify_rust::Urgency::Critical)
+                    .timeout(notify_rust::Timeout::Never)
+                    .action("default", "Open file")
+                    .show()
+                {
+                    Ok(handle) => {
+                        handle.wait_for_action(|action| {
+                            if action == "default" {
+                                open_file_with_system(&path);
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!("Failed to show system notification: {}", e);
+                    }
+                }
+            });
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if get_notifications_enabled_setting() {
+            let summary = title.to_string();
+            let body = format!("{} {}", icon, message);
+            let path = file_path.to_path_buf();
+            std::thread::spawn(move || {
+                use tauri_winrt_notification::Toast;
+
+                let toast = Toast::new(Toast::POWERSHELL_APP_ID)
+                    .title(&summary)
+                    .text1(&body)
+                    .add_button("Open", "open")
+                    .on_activated(move |action| {
+                        let should_open =
+                            matches!(action.as_deref(), Some("open") | Some("") | None);
+
+                        if should_open {
+                            open_file_with_system(&path);
+                        }
+                        Ok(())
+                    });
+
+                if let Err(e) = toast.show() {
+                    tracing::warn!("Failed to show system notification: {}", e);
+                }
+
+                // Keep callback alive for user interaction with this toast.
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            });
+        }
+    }
+
+    let mut counter = get_notification_counter().lock_or_recover();
+    *counter += 1;
+    let id = *counter;
+    drop(counter);
+
+    let notification = Notification {
+        id,
+        title: title.to_string(),
+        message: message.to_string(),
+        icon,
+        timestamp: std::time::Instant::now(),
+    };
+
+    let mut notifications = get_notifications().lock_or_recover();
+    notifications.push(notification);
+    if notifications.len() > 5 {
+        notifications.remove(0);
+    }
+}
+
+pub fn add_actionable_notification(title: &str, message: &str, icon: &'static str) {
+    if (cfg!(target_os = "linux") || cfg!(target_os = "windows"))
+        && !get_notifications_enabled_setting()
+    {
+        return;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if get_notifications_enabled_setting() {
+            let summary = title.to_string();
+            let body = format!("{} {}", icon, message);
+            std::thread::spawn(move || {
+                match notify_rust::Notification::new()
+                    .summary(&summary)
+                    .body(&body)
+                    .urgency(notify_rust::Urgency::Critical)
+                    .timeout(notify_rust::Timeout::Never)
+                    .action("default", "Open Connected")
+                    .show()
+                {
+                    Ok(handle) => {
+                        handle.wait_for_action(|action| {
+                            if action == "default" {
+                                crate::ipc::send_wakeup_signal();
+                            }
+                        });
+                    }
+                    Err(e) => {
+                        tracing::warn!("Failed to show system notification: {}", e);
+                    }
+                }
+            });
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if get_notifications_enabled_setting() {
+            let summary = title.to_string();
+            let body = format!("{} {}", icon, message);
+            std::thread::spawn(move || {
+                if let Err(e) = notify_rust::Notification::new()
+                    .summary(&summary)
+                    .body(&body)
+                    .urgency(notify_rust::Urgency::Critical)
+                    .timeout(notify_rust::Timeout::Never)
+                    .show()
+                {
+                    tracing::warn!("Failed to show system notification: {}", e);
+                }
+            });
+        }
+
+        // notify-rust does not provide click callbacks on Windows.
+        // For actionable requests, immediately show the app so approval is one step.
+        crate::ipc::send_wakeup_signal();
+    }
+
+    let mut counter = get_notification_counter().lock_or_recover();
+    *counter += 1;
+    let id = *counter;
+    drop(counter);
+
+    let notification = Notification {
+        id,
+        title: title.to_string(),
+        message: message.to_string(),
+        icon,
+        timestamp: std::time::Instant::now(),
+    };
+
+    let mut notifications = get_notifications().lock_or_recover();
+    notifications.push(notification);
+    // Keep only last 5 notifications
+    if notifications.len() > 5 {
+        notifications.remove(0);
+    }
+    drop(notifications);
+    notify_ui_state_changed();
+}
+
+pub fn get_current_remote_files() -> &'static Arc<Mutex<Option<Vec<FsEntry>>>> {
+    REMOTE_FILES.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
+pub fn get_current_remote_path() -> &'static Arc<Mutex<String>> {
+    REMOTE_PATH.get_or_init(|| Arc::new(Mutex::new(String::from("/"))))
+}
+
+pub fn get_remote_files_update() -> &'static Arc<Mutex<std::time::Instant>> {
+    REMOTE_FILES_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
+}
+
+/// State for the recursive remote file search in the file browser.
+/// `request_id` lets stale searches abort themselves when a newer
+/// request has been issued.
+#[derive(Debug, Clone, Default)]
+pub struct RemoteSearchState {
+    pub request_id: u64,
+    pub results: Option<Vec<FsEntry>>,
+}
+
+pub fn get_remote_search() -> &'static Arc<Mutex<RemoteSearchState>> {
+    REMOTE_SEARCH.get_or_init(|| Arc::new(Mutex::new(RemoteSearchState::default())))
+}
+
+pub fn get_remote_search_update() -> &'static Arc<Mutex<std::time::Instant>> {
+    REMOTE_SEARCH_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
+}
+
+pub fn get_preview_data() -> &'static Arc<Mutex<Option<PreviewData>>> {
+    PREVIEW_DATA.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
+pub fn get_thumbnails() -> &'static ThumbnailsMap {
+    THUMBNAILS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+}
+
+pub fn get_thumbnails_update() -> &'static Arc<Mutex<std::time::Instant>> {
+    THUMBNAILS_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
+}
+
+pub fn get_update_info() -> &'static Arc<Mutex<Option<UpdateInfo>>> {
+    UPDATE_INFO.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
+// Telephony getters
+pub fn get_phone_contacts() -> &'static Arc<Mutex<Vec<Contact>>> {
+    PHONE_CONTACTS.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
+}
+
+pub fn get_phone_conversations() -> &'static Arc<Mutex<Vec<Conversation>>> {
+    PHONE_CONVERSATIONS.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
+}
+
+pub fn get_phone_messages() -> &'static MessagesMap {
+    PHONE_MESSAGES.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+}
+
+pub fn get_phone_call_log() -> &'static Arc<Mutex<Vec<CallLogEntry>>> {
+    PHONE_CALL_LOG.get_or_init(|| Arc::new(Mutex::new(Vec::new())))
+}
+
+pub fn get_phone_data_update() -> &'static Arc<Mutex<std::time::Instant>> {
+    PHONE_DATA_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
+}
+
+pub fn set_phone_contacts(contacts: Vec<Contact>) {
+    *get_phone_contacts().lock_or_recover() = contacts;
+    *get_phone_data_update().lock_or_recover() = std::time::Instant::now();
+}
+
+pub fn set_phone_conversations(conversations: Vec<Conversation>) {
+    *get_phone_conversations().lock_or_recover() = conversations;
+    *get_phone_data_update().lock_or_recover() = std::time::Instant::now();
+}
+
+pub fn set_phone_messages(thread_id: String, messages: Vec<SmsMessage>) {
+    get_phone_messages()
+        .lock_or_recover()
+        .insert(thread_id, messages);
+    *get_phone_data_update().lock_or_recover() = std::time::Instant::now();
+}
+
+pub fn set_phone_call_log(entries: Vec<CallLogEntry>) {
+    *get_phone_call_log().lock_or_recover() = entries;
+    *get_phone_data_update().lock_or_recover() = std::time::Instant::now();
+}
+
+// Phone data device tracking
+pub fn get_phone_data_device_id() -> &'static Arc<Mutex<Option<String>>> {
+    PHONE_DATA_DEVICE_ID.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
+pub fn get_phone_sync_state() -> &'static Arc<Mutex<PhoneSyncState>> {
+    PHONE_SYNC_DONE.get_or_init(|| Arc::new(Mutex::new(PhoneSyncState::default())))
+}
+
+pub fn set_phone_data_device(device_id: Option<String>) {
+    let should_clear = {
+        let mut id_guard = get_phone_data_device_id().lock_or_recover();
+        if *id_guard != device_id {
+            *id_guard = device_id;
+            true
+        } else {
+            false
+        }
+    };
+
+    if should_clear {
+        // Device changed, clear cached data and sync state
+        // We do this outside the id_guard lock to prevent deadlocks
+        *get_phone_sync_state().lock_or_recover() = PhoneSyncState::default();
+        *get_phone_contacts().lock_or_recover() = Vec::new();
+        *get_phone_conversations().lock_or_recover() = Vec::new();
+        *get_phone_messages().lock_or_recover() = HashMap::new();
+        *get_phone_call_log().lock_or_recover() = Vec::new();
+    }
+}
+
+pub fn mark_messages_synced() {
+    get_phone_sync_state().lock_or_recover().messages_synced = true;
+}
+
+pub fn mark_calls_synced() {
+    get_phone_sync_state().lock_or_recover().calls_synced = true;
+}
+
+pub fn mark_contacts_synced() {
+    get_phone_sync_state().lock_or_recover().contacts_synced = true;
+}
+
+pub fn is_messages_synced() -> bool {
+    get_phone_sync_state().lock_or_recover().messages_synced
+}
+
+pub fn is_calls_synced() -> bool {
+    get_phone_sync_state().lock_or_recover().calls_synced
+}
+
+pub fn is_contacts_synced() -> bool {
+    get_phone_sync_state().lock_or_recover().contacts_synced
+}
+
+// Settings accessors that use persistent storage
+pub fn get_clipboard_sync_enabled() -> bool {
+    get_app_settings().lock_or_recover().clipboard_sync_enabled
+}
+
+pub fn set_clipboard_sync_enabled(enabled: bool) {
+    update_setting(|s| s.clipboard_sync_enabled = enabled);
+}
+
+pub fn get_media_enabled_setting() -> bool {
+    get_app_settings().lock_or_recover().media_enabled
+}
+
+pub fn set_media_enabled_setting(enabled: bool) {
+    update_setting(|s| s.media_enabled = enabled);
+}
+
+pub fn get_pairing_mode_enabled_setting() -> bool {
+    get_app_settings().lock_or_recover().pairing_mode_enabled
+}
+
+pub fn set_pairing_mode_enabled_setting(enabled: bool) {
+    update_setting(|s| s.pairing_mode_enabled = enabled);
+}
+
+pub fn get_remote_commands_enabled_setting() -> bool {
+    get_app_settings().lock_or_recover().remote_commands_enabled
+}
+
+pub fn set_remote_commands_enabled_setting(enabled: bool) {
+    update_setting(|s| s.remote_commands_enabled = enabled);
+}
+
+pub fn get_remote_input_enabled_setting() -> bool {
+    get_app_settings().lock_or_recover().remote_input_enabled
+}
+
+pub fn set_remote_input_enabled_setting(enabled: bool) {
+    update_setting(|s| s.remote_input_enabled = enabled);
+}
+
+/// xdg-desktop-portal restore tokens only exist on the Linux Wayland backend.
+#[cfg(target_os = "linux")]
+pub fn get_remote_input_restore_token() -> Option<String> {
+    get_app_settings()
+        .lock_or_recover()
+        .remote_input_restore_token
+        .clone()
+}
+
+#[cfg(target_os = "linux")]
+pub fn set_remote_input_restore_token(token: Option<String>) {
+    update_setting(|s| s.remote_input_restore_token = token);
+}
+
+pub fn get_auto_sync_messages() -> bool {
+    get_app_settings().lock_or_recover().auto_sync_messages
+}
+
+pub fn set_auto_sync_messages(enabled: bool) {
+    update_setting(|s| s.auto_sync_messages = enabled);
+}
+
+pub fn get_auto_sync_calls() -> bool {
+    get_app_settings().lock_or_recover().auto_sync_calls
+}
+
+pub fn set_auto_sync_calls(enabled: bool) {
+    update_setting(|s| s.auto_sync_calls = enabled);
+}
+
+pub fn get_auto_sync_contacts() -> bool {
+    get_app_settings().lock_or_recover().auto_sync_contacts
+}
+
+pub fn set_auto_sync_contacts(enabled: bool) {
+    update_setting(|s| s.auto_sync_contacts = enabled);
+}
+
+pub fn get_notifications_enabled_setting() -> bool {
+    get_app_settings().lock_or_recover().notifications_enabled
+}
+
+pub fn set_notifications_enabled_setting(enabled: bool) {
+    update_setting(|s| s.notifications_enabled = enabled);
+}
+
+pub fn get_show_tray_icon_setting() -> bool {
+    get_app_settings().lock_or_recover().show_tray_icon
+}
+
+pub fn set_show_tray_icon_setting(enabled: bool) {
+    update_setting(|s| s.show_tray_icon = enabled);
+}
+
+pub fn get_autostart_enabled_setting() -> bool {
+    get_app_settings().lock_or_recover().autostart_enabled
+}
+
+pub fn set_autostart_enabled_setting(enabled: bool) {
+    update_setting(|s| s.autostart_enabled = enabled);
+}
+
+pub fn get_theme_mode_setting() -> ThemeModeSetting {
+    get_app_settings().lock_or_recover().theme_mode.clone()
+}
+
+pub fn set_theme_mode_setting(mode: ThemeModeSetting) {
+    update_setting(|s| s.theme_mode = mode);
+}
+
+pub fn get_blur_enabled_setting() -> bool {
+    get_app_settings().lock_or_recover().blur_enabled
+}
+
+pub fn set_blur_enabled_setting(enabled: bool) {
+    update_setting(|s| s.blur_enabled = enabled);
+}
+
+pub fn get_blur_strength_setting() -> u8 {
+    get_app_settings().lock_or_recover().blur_strength
+}
+
+pub fn set_blur_strength_setting(strength: u8) {
+    update_setting(|s| s.blur_strength = strength.min(100));
+}
+
+pub fn get_device_name_setting() -> Option<String> {
+    get_app_settings().lock_or_recover().device_name.clone()
+}
+
+pub fn set_device_name_setting(name: String) {
+    update_setting(|s| s.device_name = Some(name));
+}
+
+pub fn get_download_directory_setting() -> Option<String> {
+    get_app_settings()
+        .lock_or_recover()
+        .download_directory
+        .clone()
+}
+
+pub fn set_download_directory_setting(path: Option<String>) {
+    update_setting(|s| s.download_directory = path);
+}
+
+pub fn get_shared_folder_setting() -> Option<String> {
+    get_app_settings().lock_or_recover().shared_folder.clone()
+}
+
+pub fn set_shared_folder_setting(path: Option<String>) {
+    update_setting(|s| s.shared_folder = path);
+}
+
+pub fn get_transfer_file_paths() -> &'static Arc<Mutex<HashMap<String, PathBuf>>> {
+    TRANSFER_FILE_PATHS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+}
+
+pub fn store_transfer_path(transfer_id: String, path: PathBuf) {
+    // lock_or_recover: a poisoned map here would silently disable auto-retry
+    // and cancel-mapping for every future transfer (the rest of the module
+    // recovers from poisoning — these two accessors were the outliers).
+    get_transfer_file_paths()
+        .lock_or_recover()
+        .insert(transfer_id, path);
+}
+
+pub fn remove_transfer_path(transfer_id: &str) -> Option<PathBuf> {
+    get_transfer_file_paths()
+        .lock_or_recover()
+        .remove(transfer_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_lock_or_recover_basic() {
+        let m = Mutex::new(10);
+        {
+            let mut guard = m.lock_or_recover();
+            *guard += 5;
+        }
+        assert_eq!(*m.lock().unwrap(), 15);
+    }
+
+    #[test]
+    fn test_settings_toggles() {
+        // Assume default state
+        let init_clip = get_clipboard_sync_enabled();
+        set_clipboard_sync_enabled(!init_clip);
+        assert_eq!(get_clipboard_sync_enabled(), !init_clip);
+
+        let init_media = get_media_enabled_setting();
+        set_media_enabled_setting(!init_media);
+        assert_eq!(get_media_enabled_setting(), !init_media);
+
+        let init_notif = get_notifications_enabled_setting();
+        set_notifications_enabled_setting(!init_notif);
+        assert_eq!(get_notifications_enabled_setting(), !init_notif);
+
+        let init_tray = get_show_tray_icon_setting();
+        set_show_tray_icon_setting(!init_tray);
+        assert_eq!(get_show_tray_icon_setting(), !init_tray);
+    }
+
+    #[test]
+    fn test_settings_without_blur_fields_use_defaults() {
+        // Settings files written before the blur controls existed must keep
+        // loading: blur defaults to enabled at the previous visual strength.
+        let settings: AppSettings = serde_json::from_str(r#"{"clipboard_sync_enabled":false}"#)
+            .expect("legacy settings should still parse");
+        assert!(settings.blur_enabled);
+        assert_eq!(settings.blur_strength, 40);
+    }
+
+    #[test]
+    fn test_get_default_device_prefers_online_over_offline() {
+        // Trusted-but-offline devices are kept in the store with `ip == "0.0.0.0"`
+        // and a stale port. The default-device resolution must never pick one
+        // while a reachable device exists.
+        let offline = DeviceInfo {
+            id: "offline-ghost".to_string(),
+            name: "Offline Ghost".to_string(),
+            ip: "0.0.0.0".to_string(),
+            port: 47634,
+            device_type: DeviceType::Android,
+            is_trusted: true,
+            is_pending: false,
+        };
+        let online = DeviceInfo {
+            id: "online-phone".to_string(),
+            name: "Online Phone".to_string(),
+            ip: "10.146.96.99".to_string(),
+            port: 41165,
+            device_type: DeviceType::Android,
+            is_trusted: true,
+            is_pending: false,
+        };
+
+        set_selected_device(None);
+        {
+            let mut store = get_devices_store().lock_or_recover();
+            store.insert(offline.id.clone(), offline);
+            store.insert(online.id.clone(), online);
+        }
+
+        let resolved = get_default_device().expect("a device should be resolved");
+        assert_eq!(resolved.id, "online-phone");
+        assert_ne!(resolved.ip, "0.0.0.0");
+
+        get_devices_store().lock_or_recover().clear();
+    }
+
+    #[test]
+    fn test_find_device_id_by_name_prefers_online_over_offline() {
+        // Offline ghosts can share a display name with the real device (several
+        // saved entries for the same phone). Name-based resolution must bind to
+        // the reachable entry while one exists.
+        let offline = DeviceInfo {
+            id: "ghost".to_string(),
+            name: "Nothing A063".to_string(),
+            ip: "0.0.0.0".to_string(),
+            port: 47634,
+            device_type: DeviceType::Android,
+            is_trusted: true,
+            is_pending: false,
+        };
+        let online = DeviceInfo {
+            id: "live".to_string(),
+            name: "Nothing A063".to_string(),
+            ip: "10.146.96.99".to_string(),
+            port: 41165,
+            device_type: DeviceType::Android,
+            is_trusted: true,
+            is_pending: false,
+        };
+
+        let mut store = HashMap::new();
+        store.insert(offline.id.clone(), offline);
+        store.insert(online.id.clone(), online);
+
+        assert_eq!(
+            pick_device_id_by_name(&store, "Nothing A063").as_deref(),
+            Some("live")
+        );
+        assert_eq!(pick_device_id_by_name(&store, "Unknown Device"), None);
+    }
+}

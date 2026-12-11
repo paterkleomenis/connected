@@ -1,0 +1,98 @@
+[package]
+name = "connected-desktop-gpui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "GPUI front-end for Connected (alpha)"
+publish = false
+
+[[bin]]
+name = "connected-desktop-gpui"
+path = "src/main.rs"
+
+[dependencies]
+# Official GPUI release; pin exactly while the API is still pre-1.0.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+connected-core = { path = "../core" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = { workspace = true }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { workspace = true }
+futures-util = "0.3"
+dirs = "7.0"
+rfd = "0.18"
+arboard = { version = "3.6", features = ["wayland-data-control"] }
+once_cell.workspace = true
+rustls.workspace = true
+mime_guess.workspace = true
+uuid.workspace = true
+url = "2"
+notify-rust = "4.11"
+fs2 = "0.4"
+enigo = "0.6"
+single-instance = { git = "https://github.com/WLBF/single-instance", version = "0.3", rev = "b3fae2c90a24f4a53e5944fc2ab828c1c35944cb" }
+image = "0.25"
+mimalloc = { version = "0.1", default-features = false }
+unicode-segmentation = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+mpris-server = "0.11"
+ksni = { version = "0.3", features = ["blocking"] }
+dbus = "0.9"
+mpris = "2.0"
+ashpd = { version = "0.14", default-features = false, features = [
+  "async-io",
+  "background",
+  "remote_desktop",
+  "screencast",
+] }
+reis = { version = "0.7", features = ["tokio"] }
+xkbcommon = "0.9"
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+core-foundation = "0.10"
+libloading = "0.9"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSAppearance",
+  "NSColor",
+  "NSGraphics",
+  "NSResponder",
+  "NSView",
+  "NSVisualEffectView",
+  "NSWindow",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+  "std",
+  "NSGeometry",
+  "NSString",
+] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.101", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Media_Control",
+  "System",
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Media",
+  "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Variant",
+  "Win32_Storage_FileSystem",
+  "Win32_UI_WindowsAndMessaging",
+] }
+tauri-winrt-notification = "0.8"
+
+[lints]
+workspace = true
