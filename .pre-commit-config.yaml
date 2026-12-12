@@ -52,7 +52,7 @@ repos:
 
       - id: test
         name: cargo test
-        entry: cargo test --workspace
+        entry: cargo test
         language: system
         types: [rust]
         pass_filenames: false

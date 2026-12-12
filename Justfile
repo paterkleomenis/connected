@@ -30,7 +30,7 @@ fmt:
 [doc("Run all linters (fast - no build)")]
 lint:
     cargo fmt -- --check
-    cargo clippy --workspace -- -D warnings
+    cargo clippy -- -D warnings
     typos
     taplo fmt --check
     @echo "✅ All checks passed"
@@ -38,22 +38,22 @@ lint:
 # Type-check only (faster than build)
 [doc("Type-check all packages")]
 check:
-    cargo check --workspace
+    cargo check
 
 # Build debug version
 [doc("Build debug version")]
 build:
-    cargo build --workspace
+    cargo build
 
 # Build release version
 [doc("Build release version")]
 build-release:
-    cargo build --workspace --release
+    cargo build --release
 
 # Run tests
 [doc("Run all tests")]
 test:
-    cargo test --workspace
+    cargo test
 
 # Run tests with coverage (requires cargo-tarpaulin)
 [doc("Run tests with coverage report")]
@@ -101,7 +101,7 @@ ci-windows:
 
 [doc("Build Windows MSIX locally (PowerShell)")]
 build-windows-msix ARCH="x64" PROFILE="release":
-    cargo build --workspace --{{PROFILE}} --target {{ARCH}}-pc-windows-msvc
+    cargo build --{{PROFILE}} --target {{ARCH}}-pc-windows-msvc
     just clean-webview-locales PROFILE={{PROFILE}}
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -Arch {{ARCH}} -Profile {{PROFILE}}
 
@@ -204,6 +204,14 @@ run-desktop-gpui:
 [doc("Type-check the GPUI desktop alpha")]
 check-gpui:
     cargo check -p connected-desktop-gpui
+
+[doc("Build the GPUI desktop alpha")]
+build-gpui:
+    cargo build -p connected-desktop-gpui
+
+[doc("Test the GPUI desktop alpha")]
+test-gpui:
+    cargo test -p connected-desktop-gpui
 
 # TUI-specific commands (moved out of the workspace; crate lives elsewhere now)
 # All recipes below are commented out until the TUI crate is reinstated.
@@ -308,7 +316,7 @@ build-android-playstore:
 prepare-release VERSION:
     echo "Preparing release {{VERSION}}..."
     bash scripts/bump-version.sh {{VERSION}}
-    cargo check --workspace --quiet
+    cargo check --quiet
     bash scripts/check-versions.sh
     @echo "✅ Review the changes, then commit and tag {{VERSION}}"
 

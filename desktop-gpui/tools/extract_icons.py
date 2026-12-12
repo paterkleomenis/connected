@@ -53,7 +53,7 @@ def extract() -> list[tuple[str, str]]:
             if not svg:
                 continue
         filename = f"{kebab(variant)}.svg"
-        (ICON_DIR / filename).write_text(svg)
+        (ICON_DIR / filename).write_text(svg.rstrip("\n") + "\n")
         extracted.append((variant, filename))
 
     return extracted

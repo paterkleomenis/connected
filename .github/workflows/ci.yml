@@ -257,10 +257,10 @@ jobs:
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libzstd-dev libssl-dev libvulkan1
 
       - name: Build
-        run: cargo build --workspace --verbose
+        run: cargo build --verbose
 
       - name: Run tests
-        run: cargo test --workspace --verbose
+        run: cargo test --verbose
 
       - name: Rename binary
         run: mv target/debug/connected-desktop target/debug/connected-desktop-linux-${{ matrix.arch }}

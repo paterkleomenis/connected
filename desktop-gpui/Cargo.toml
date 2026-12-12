@@ -13,7 +13,11 @@ path = "src/main.rs"
 [dependencies]
 # Official GPUI release; pin exactly while the API is still pre-1.0.
 gpui = "=0.3.0"
-gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+gpui_platform = { version = "=0.3.0", features = [
+  "font-kit",
+  "wayland",
+  "x11",
+] }
 connected-core = { path = "../core" }
 
 serde = { version = "1", features = ["derive"] }
