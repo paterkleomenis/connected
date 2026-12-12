@@ -19,6 +19,18 @@ fn with_alpha(hex: u32, alpha: f32) -> Rgba {
     }
 }
 
+/// Glass opacity for the sidebar and base surfaces.
+/// Light glass sits over the fixed dark acrylic tint, so it needs to stay much
+/// more opaque than dark glass to remain readable.
+fn glass_alpha(strength: u8, dark: bool) -> f32 {
+    let strength = f32::from(strength.min(100));
+    if dark {
+        (0.62 - 0.0044 * strength).clamp(0.12, 0.95)
+    } else {
+        (0.90 - 0.0050 * strength).clamp(0.35, 0.95)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThemeMode {
     System,
@@ -274,14 +286,12 @@ impl Theme {
     /// Sidebar background (`--bg-sidebar` / native glass).
     pub fn sidebar_bg(&self) -> Background {
         if self.glass {
+            let strength = crate::state::get_blur_strength_setting().min(100);
+            let alpha = glass_alpha(strength, self.dark);
             if self.dark {
-                let strength = crate::state::get_blur_strength_setting().min(100);
-                let alpha = (0.62 - 0.0044 * f32::from(strength)).clamp(0.12, 0.95);
                 let soft = (alpha * (0.55 / 0.72)).clamp(0.12, 0.95);
                 with_alpha(0x1e1e20, soft).into()
             } else {
-                let strength = crate::state::get_blur_strength_setting().min(100);
-                let alpha = (0.62 - 0.0044 * f32::from(strength)).clamp(0.12, 0.95);
                 with_alpha(0x1c1c1e, alpha).into()
             }
         } else if self.dark {
@@ -353,7 +363,7 @@ pub fn resolve_ui(mode: ThemeMode, window: &Window, blur_enabled: bool) -> Theme
 
     if theme.glass {
         let strength = crate::state::get_blur_strength_setting().min(100);
-        let alpha = (0.62 - 0.0044 * f32::from(strength)).clamp(0.12, 0.95);
+        let alpha = glass_alpha(strength, theme.dark);
         let soft = (alpha * (0.55 / 0.72)).clamp(0.12, 0.95);
         let titlebar = (0.62 - 0.0028 * f32::from(strength)).clamp(0.12, 0.95);
 

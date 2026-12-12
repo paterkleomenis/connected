@@ -152,12 +152,6 @@ fn main() {
     });
 }
 
-#[cfg(target_os = "windows")]
-fn background_appearance() -> WindowBackgroundAppearance {
-    WindowBackgroundAppearance::MicaBackdrop
-}
-
-#[cfg(not(target_os = "windows"))]
 fn background_appearance() -> WindowBackgroundAppearance {
     WindowBackgroundAppearance::Blurred
 }

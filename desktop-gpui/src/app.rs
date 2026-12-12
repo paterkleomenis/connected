@@ -886,12 +886,10 @@ pub(crate) fn blur_active() -> bool {
 }
 
 pub(crate) fn window_background(_dark: bool, blur: bool) -> WindowBackgroundAppearance {
-    if !blur {
-        WindowBackgroundAppearance::Opaque
-    } else if cfg!(target_os = "windows") {
-        WindowBackgroundAppearance::MicaBackdrop
-    } else {
+    if blur {
         WindowBackgroundAppearance::Blurred
+    } else {
+        WindowBackgroundAppearance::Opaque
     }
 }
 
