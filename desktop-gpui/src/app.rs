@@ -132,8 +132,6 @@ pub struct App {
     pub(crate) file_search_request_id: u64,
     pub(crate) file_last_query: String,
     pub(crate) file_last_search_hidden: bool,
-    #[cfg(target_os = "linux")]
-    pub(crate) tray: Option<crate::tray::TrayHandle>,
     last_devices_hash: u64,
     last_pairings_hash: u64,
     _poll_task: Option<Task<()>>,
@@ -210,8 +208,7 @@ impl App {
         let sms_input = cx.new(|cx| TextInput::new("Message", cx));
         let file_search_input = cx.new(|cx| TextInput::new("Search files", cx));
 
-        #[cfg(target_os = "linux")]
-        let tray = crate::tray::spawn();
+        crate::tray::spawn();
 
         #[cfg(target_os = "linux")]
         {
@@ -279,8 +276,6 @@ impl App {
             file_search_request_id: 0,
             file_last_query: String::new(),
             file_last_search_hidden: false,
-            #[cfg(target_os = "linux")]
-            tray,
             last_devices_hash,
             last_pairings_hash,
             _poll_task: None,
@@ -333,6 +328,7 @@ impl App {
     }
 
     fn poll_state(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        crate::tray::poll_events();
         let wakeup = ipc::take_wakeup_request();
         let hide = ipc::take_hide_request();
         if wakeup {
@@ -762,15 +758,9 @@ impl App {
         cx.notify();
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn refresh_tray(&self) {
-        if let Some(tray) = &self.tray {
-            tray.refresh();
-        }
+        crate::tray::refresh_global();
     }
-
-    #[cfg(not(target_os = "linux"))]
-    pub(crate) fn refresh_tray(&self) {}
 
     pub(crate) fn set_theme_mode(
         &mut self,

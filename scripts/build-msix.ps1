@@ -107,12 +107,12 @@ if ($Arch -eq "arm64") {
 
 Write-Host "Building connected-desktop ($target, $buildDirName)..."
 if ($Profile -eq "release") {
-    cargo build -p connected-desktop --target $target --release
+    cargo build -p connected-desktop-gpui --target $target --release
 } else {
-    cargo build -p connected-desktop --target $target
+    cargo build -p connected-desktop-gpui --target $target
 }
 
-$exePath = Join-Path $repoRoot "target\$target\$buildDirName\connected-desktop.exe"
+$exePath = Join-Path $repoRoot "target\$target\$buildDirName\connected-desktop-gpui.exe"
 if (!(Test-Path $exePath)) {
     throw "Built executable not found at $exePath"
 }
@@ -129,7 +129,7 @@ New-Item -ItemType Directory -Path $assetsDir -Force | Out-Null
 
 Copy-Item $exePath (Join-Path $layoutDir "connected-desktop.exe") -Force
 
-$icon = Join-Path $repoRoot "desktop\assets\logo.png"
+$icon = Join-Path $repoRoot "desktop-gpui\assets\logo.png"
 if (!(Test-Path $icon)) {
     throw "Logo not found at $icon"
 }

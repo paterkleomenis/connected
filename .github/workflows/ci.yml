@@ -448,19 +448,14 @@ jobs:
         shell: pwsh
         run: |
           if ("${{ matrix.target }}" -eq "x86_64-pc-windows-msvc") {
-            cargo build -p connected-desktop --verbose
+            cargo build --verbose
           } else {
-            cargo build -p connected-desktop --target ${{ matrix.target }} --verbose
+            cargo build --target ${{ matrix.target }} --verbose
           }
 
       - name: Run tests
         if: matrix.target == 'x86_64-pc-windows-msvc'
-        run: cargo test --workspace --exclude connected-desktop-gpui --verbose
-
-      - name: Clean up WebView2 Ghost Languages
-        shell: pwsh
-        run: |
-          Get-ChildItem -Path target/ -Recurse -Directory | Where-Object { $_.Name -match '^[a-z]{2}(-[A-Za-z]+)?$' -and ((Test-Path "$($_.FullName)\WebView2Loader.dll.mui") -or (Test-Path "$($_.FullName)\Microsoft.Web.WebView2.Core.dll.mui")) } | Remove-Item -Recurse -Force
+        run: cargo test --verbose
 
       - name: Build Windows x64 MSIX
         if: matrix.target == 'x86_64-pc-windows-msvc'

@@ -61,13 +61,13 @@ mkdir -p "$UNIVERSAL_DIR"
 # Step 1: Build universal binary
 echo "🔨 Building universal binary..."
 export MACOSX_DEPLOYMENT_TARGET=10.15
-cargo build -p connected-desktop --target aarch64-apple-darwin $CARGO_PROFILE --verbose
-cargo build -p connected-desktop --target x86_64-apple-darwin $CARGO_PROFILE --verbose
+cargo build -p connected-desktop-gpui --target aarch64-apple-darwin $CARGO_PROFILE --verbose
+cargo build -p connected-desktop-gpui --target x86_64-apple-darwin $CARGO_PROFILE --verbose
 
 # Create universal binary using lipo
 lipo -create \
-    "$PROJECT_ROOT/target/aarch64-apple-darwin/$BUILD_TYPE/connected-desktop" \
-    "$PROJECT_ROOT/target/x86_64-apple-darwin/$BUILD_TYPE/connected-desktop" \
+    "$PROJECT_ROOT/target/aarch64-apple-darwin/$BUILD_TYPE/connected-desktop-gpui" \
+    "$PROJECT_ROOT/target/x86_64-apple-darwin/$BUILD_TYPE/connected-desktop-gpui" \
     -output "$UNIVERSAL_DIR/connected-desktop"
 
 chmod +x "$UNIVERSAL_DIR/connected-desktop"

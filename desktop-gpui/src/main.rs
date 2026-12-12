@@ -30,6 +30,8 @@ mod utils;
 mod views;
 #[cfg(target_os = "windows")]
 mod windows_audio;
+#[cfg(target_os = "windows")]
+mod windows_firewall;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,6 +69,11 @@ fn set_menus(cx: &mut gpui::App) {
 }
 
 fn main() {
+    #[cfg(target_os = "windows")]
+    if std::env::args().any(|argument| argument == windows_firewall::INSTALL_ARG) {
+        windows_firewall::run_install_and_exit();
+    }
+
     // The alpha uses its own lock/socket namespace so it can be launched
     // alongside the shipping Dioxus build during the transition.
     let instance_name = std::env::var("CONNECTED_GPUI_INSTANCE").unwrap_or_else(|_| {
@@ -98,6 +105,9 @@ fn main() {
     if let Err(err) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
         eprintln!("Failed to install rustls aws-lc-rs provider: {err:?}");
     }
+
+    #[cfg(target_os = "windows")]
+    windows_firewall::ensure_rules();
 
     ipc::initialize_wakeup_state();
     ipc::start_wakeup_listener();

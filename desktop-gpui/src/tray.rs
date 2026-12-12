@@ -20,18 +20,6 @@ mod imp {
     static AVAILABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static HANDLE: OnceLock<Handle<ConnectedTray>> = OnceLock::new();
 
-    pub struct TrayHandle(pub Handle<ConnectedTray>);
-
-    impl TrayHandle {
-        pub fn refresh(&self) {
-            let _ = self.0.update(|_| {});
-        }
-
-        pub fn shutdown(&self) {
-            self.0.shutdown().wait();
-        }
-    }
-
     impl ksni::Tray for ConnectedTray {
         fn id(&self) -> String {
             "connected-desktop".to_string()
@@ -276,21 +264,22 @@ mod imp {
         .collect()
     }
 
-    pub fn spawn() -> Option<TrayHandle> {
-        if let Some(handle) = HANDLE.get() {
-            return Some(TrayHandle(handle.clone()));
+    pub fn poll_events() {}
+
+    pub fn spawn() -> Option<()> {
+        if HANDLE.get().is_some() {
+            return Some(());
         }
-        let raw = ConnectedTray {
+        let handle = ConnectedTray {
             window_visible: true,
         }
         .spawn()
         .ok();
-        if let Some(handle) = raw.as_ref() {
+        if let Some(handle) = handle.as_ref() {
             let _ = HANDLE.set(handle.clone());
         }
-        let handle = raw.map(TrayHandle);
         AVAILABLE.store(handle.is_some(), std::sync::atomic::Ordering::Release);
-        handle
+        handle.map(|_| ())
     }
 
     /// Rebuild the tray menu/status on the live handle. Used when the close
@@ -352,12 +341,303 @@ mod imp {
 }
 
 #[cfg(target_os = "linux")]
-pub use imp::{TrayHandle, close_window, spawn};
+pub use imp::{close_window, poll_events, refresh_global, spawn};
 
-#[cfg(not(target_os = "linux"))]
-pub fn spawn() {}
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod desktop_imp {
+    use std::cell::RefCell;
 
-#[cfg(not(target_os = "linux"))]
+    use gpui::Window;
+    use muda::accelerator::Accelerator;
+    use muda::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+    use tray_icon::{
+        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    };
+
+    use crate::controller::AppAction;
+    use crate::state::{self, LockOrRecover};
+    use crate::utils;
+
+    thread_local! {
+        static TRAY: RefCell<Option<TrayIcon>> = const { RefCell::new(None) };
+    }
+
+    pub fn spawn() -> Option<()> {
+        TRAY.with(|slot| {
+            if slot.borrow().is_some() {
+                return Some(());
+            }
+            let icon = tray_icon()?;
+            let tray = TrayIconBuilder::new()
+                .with_tooltip("Connected")
+                .with_icon(icon)
+                .with_menu(Box::new(build_menu()))
+                .with_menu_on_left_click(false)
+                .build()
+                .ok()?;
+            *slot.borrow_mut() = Some(tray);
+            Some(())
+        })
+    }
+
+    pub fn refresh_global() {
+        TRAY.with(|slot| {
+            if let Some(tray) = slot.borrow().as_ref() {
+                tray.set_menu(Some(Box::new(build_menu())));
+            }
+        });
+    }
+
+    pub fn available() -> bool {
+        TRAY.with(|slot| slot.borrow().is_some())
+    }
+
+    pub fn close_window(window: &mut Window) -> bool {
+        if available() {
+            crate::ipc::set_window_visible(false);
+            window.remove_window();
+            false
+        } else {
+            crate::ipc::quit_application()
+        }
+    }
+
+    pub fn poll_events() {
+        while let Ok(event) = MenuEvent::receiver().try_recv() {
+            dispatch(&event.id.0);
+        }
+        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                crate::ipc::request_wakeup();
+            }
+        }
+    }
+
+    fn dispatch(id: &str) {
+        match id {
+            "show" => crate::ipc::toggle_window(),
+            "send_files" => state::send_action(AppAction::PickAndSendFiles),
+            "refresh" => state::send_action(AppAction::RefreshDevices),
+            "quit" => crate::ipc::quit_application(),
+            _ => {
+                let Some((action, device_id)) = id.split_once(':') else {
+                    return;
+                };
+                let Some(device) = state::get_devices_store()
+                    .lock_or_recover()
+                    .get(device_id)
+                    .cloned()
+                else {
+                    return;
+                };
+                if device.ip.is_empty() || device.ip == "0.0.0.0" {
+                    return;
+                }
+                let ip = device.ip.clone();
+                let port = device.port;
+                match action {
+                    "clipboard" => {
+                        let text = utils::get_system_clipboard();
+                        state::send_action(AppAction::SendClipboard { ip, port, text });
+                    }
+                    "volup" => state::send_action(AppAction::SendMediaCommand {
+                        ip,
+                        port,
+                        command: connected_core::MediaCommand::VolumeUp,
+                    }),
+                    "voldown" => state::send_action(AppAction::SendMediaCommand {
+                        ip,
+                        port,
+                        command: connected_core::MediaCommand::VolumeDown,
+                    }),
+                    "mute" => state::send_action(AppAction::SendMediaCommand {
+                        ip,
+                        port,
+                        command: connected_core::MediaCommand::Mute,
+                    }),
+                    "shutdown" => state::send_action(AppAction::SendRemoteCommand {
+                        ip,
+                        port,
+                        command: connected_core::RemoteCommand::Shutdown,
+                    }),
+                    "restart" => state::send_action(AppAction::SendRemoteCommand {
+                        ip,
+                        port,
+                        command: connected_core::RemoteCommand::Restart,
+                    }),
+                    "signout" => state::send_action(AppAction::SendRemoteCommand {
+                        ip,
+                        port,
+                        command: connected_core::RemoteCommand::SignOut,
+                    }),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn build_menu() -> Menu {
+        let menu = Menu::new();
+        let show = MenuItem::with_id("show", "Open/Hide", true, None::<Accelerator>);
+        let send_files =
+            MenuItem::with_id("send_files", "Send Files...", true, None::<Accelerator>);
+        menu.append_items(&[
+            &show as &dyn IsMenuItem,
+            &PredefinedMenuItem::separator(),
+            &send_files,
+        ])
+        .ok();
+
+        let active = state::get_active_devices();
+        menu.append(&PredefinedMenuItem::separator()).ok();
+        if active.len() > 1 {
+            for device in &active {
+                let items = device_items(device);
+                let refs: Vec<&dyn IsMenuItem> = items.iter().map(|item| item.as_ref()).collect();
+                if let Ok(submenu) = Submenu::with_id_and_items(
+                    format!("device:{}", device.id),
+                    device.name.clone(),
+                    true,
+                    &refs,
+                ) {
+                    menu.append(&submenu).ok();
+                }
+            }
+        } else if let Some(device) = active.into_iter().next().or_else(state::get_default_device) {
+            let items = device_items(&device);
+            let refs: Vec<&dyn IsMenuItem> = items.iter().map(|item| item.as_ref()).collect();
+            menu.append_items(&refs).ok();
+        } else {
+            for label in [
+                "Send Clipboard",
+                "Volume Up",
+                "Volume Down",
+                "Mute",
+                "Refresh Devices",
+            ] {
+                menu.append(&MenuItem::with_id(
+                    format!("disabled:{label}"),
+                    label,
+                    false,
+                    None::<Accelerator>,
+                ))
+                .ok();
+            }
+        }
+
+        menu.append(&PredefinedMenuItem::separator()).ok();
+        menu.append(&MenuItem::with_id(
+            "quit",
+            "Quit",
+            true,
+            None::<Accelerator>,
+        ))
+        .ok();
+        menu
+    }
+
+    fn device_items(device: &state::DeviceInfo) -> Vec<Box<dyn IsMenuItem>> {
+        let id = &device.id;
+        let mut items: Vec<Box<dyn IsMenuItem>> = vec![
+            Box::new(MenuItem::with_id(
+                format!("clipboard:{id}"),
+                "Send Clipboard",
+                true,
+                None::<Accelerator>,
+            )),
+            Box::new(PredefinedMenuItem::separator()),
+            Box::new(MenuItem::with_id(
+                format!("volup:{id}"),
+                "Volume Up",
+                true,
+                None::<Accelerator>,
+            )),
+            Box::new(MenuItem::with_id(
+                format!("voldown:{id}"),
+                "Volume Down",
+                true,
+                None::<Accelerator>,
+            )),
+            Box::new(MenuItem::with_id(
+                format!("mute:{id}"),
+                "Mute",
+                true,
+                None::<Accelerator>,
+            )),
+            Box::new(PredefinedMenuItem::separator()),
+            Box::new(MenuItem::with_id(
+                "refresh",
+                "Refresh Devices",
+                true,
+                None::<Accelerator>,
+            )),
+        ];
+
+        if matches!(
+            device.device_type,
+            connected_core::DeviceType::Linux
+                | connected_core::DeviceType::Windows
+                | connected_core::DeviceType::MacOS
+        ) {
+            items.push(Box::new(PredefinedMenuItem::separator()));
+            let remote = vec![
+                Box::new(MenuItem::with_id(
+                    format!("shutdown:{id}"),
+                    "Shutdown",
+                    true,
+                    None::<Accelerator>,
+                )) as Box<dyn IsMenuItem>,
+                Box::new(MenuItem::with_id(
+                    format!("restart:{id}"),
+                    "Restart",
+                    true,
+                    None::<Accelerator>,
+                )),
+                Box::new(MenuItem::with_id(
+                    format!("signout:{id}"),
+                    "Sign Out",
+                    true,
+                    None::<Accelerator>,
+                )),
+            ];
+            let refs: Vec<&dyn IsMenuItem> = remote.iter().map(|item| item.as_ref()).collect();
+            if let Ok(submenu) =
+                Submenu::with_id_and_items(format!("remote:{id}"), "Remote Commands", true, &refs)
+            {
+                items.push(Box::new(submenu));
+            }
+        }
+        items
+    }
+
+    fn tray_icon() -> Option<Icon> {
+        let bytes = include_bytes!("../assets/logo.png");
+        let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+        let image = image::imageops::resize(&image, 32, 32, image::imageops::FilterType::Lanczos3);
+        Icon::from_rgba(image.into_raw(), 32, 32).ok()
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub use desktop_imp::{close_window, poll_events, refresh_global, spawn};
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub fn spawn() -> Option<()> {
+    None
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub fn poll_events() {}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+pub fn refresh_global() {}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 pub fn close_window(_window: &mut gpui::Window) -> bool {
     crate::ipc::quit_application()
 }
