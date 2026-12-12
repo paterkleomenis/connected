@@ -367,14 +367,18 @@ mod desktop_imp {
             if slot.borrow().is_some() {
                 return Some(());
             }
-            let icon = tray_icon()?;
-            let tray = TrayIconBuilder::new()
+            let builder = TrayIconBuilder::new()
                 .with_tooltip("Connected")
-                .with_icon(icon)
                 .with_menu(Box::new(build_menu()))
-                .with_menu_on_left_click(false)
-                .build()
-                .ok()?;
+                .with_menu_on_left_click(false);
+
+            #[cfg(target_os = "macos")]
+            let builder = builder.with_icon_templated(tray_template_icon()?);
+
+            #[cfg(not(target_os = "macos"))]
+            let builder = builder.with_icon(tray_icon()?);
+
+            let tray = builder.build().ok()?;
             *slot.borrow_mut() = Some(tray);
             Some(())
         })
@@ -615,11 +619,65 @@ mod desktop_imp {
         items
     }
 
+    #[cfg(not(target_os = "macos"))]
     fn tray_icon() -> Option<Icon> {
         let bytes = include_bytes!("../assets/logo.png");
         let image = image::load_from_memory(bytes).ok()?.to_rgba8();
         let image = image::imageops::resize(&image, 32, 32, image::imageops::FilterType::Lanczos3);
         Icon::from_rgba(image.into_raw(), 32, 32).ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn tray_template_icon() -> Option<Icon> {
+        const SIZE: u32 = 64;
+        let rgba = render_connected_macos_tray_icon_rgba(SIZE);
+        Icon::from_rgba(rgba, SIZE, SIZE).ok()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn sdf_to_alpha(distance: f32, aa: f32) -> f32 {
+        ((aa - distance) / aa).clamp(0.0, 1.0)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn render_connected_macos_tray_icon_rgba(size: u32) -> Vec<u8> {
+        let mut rgba = vec![0u8; (size * size * 4) as usize];
+        let samples = [(0.25f32, 0.25f32), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)];
+        let aa = 116.0 / size as f32;
+        let center_x = 58.0;
+        let center_y = 66.0;
+
+        for y in 0..size {
+            for x in 0..size {
+                let mut alpha = 0.0f32;
+
+                for (sx, sy) in samples {
+                    let ux = ((x as f32 + sx) / size as f32) * 116.0;
+                    let uy = ((y as f32 + sy) / size as f32) * 116.0;
+                    let dx = ux - center_x;
+                    let dy = uy - center_y;
+                    let dist = (dx * dx + dy * dy).sqrt();
+
+                    let dot_cov = sdf_to_alpha(dist - 9.0, aa);
+                    let angle = dy.atan2(dx);
+                    let arc_cov = if angle > 0.608 && angle < 2.533 {
+                        0.0
+                    } else {
+                        sdf_to_alpha((dist - 38.0).abs() - 8.0, aa)
+                    };
+
+                    alpha += dot_cov.max(arc_cov);
+                }
+
+                let i = ((y * size + x) * 4) as usize;
+                rgba[i] = 0;
+                rgba[i + 1] = 0;
+                rgba[i + 2] = 0;
+                rgba[i + 3] = (alpha / samples.len() as f32 * 255.0).round() as u8;
+            }
+        }
+
+        rgba
     }
 }
 
