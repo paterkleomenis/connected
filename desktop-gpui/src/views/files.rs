@@ -1,9 +1,10 @@
+use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Context, FontWeight, Image, ImageFormat, ImageSource, IntoElement, MouseButton,
-    ObjectFit, div, img, point, prelude::*, px,
+    ObjectFit, Stateful, div, img, point, prelude::*, px,
 };
 
 use crate::app::App;
@@ -60,19 +61,46 @@ impl App {
         let has_device = self.selected_endpoint().is_some();
         let endpoint = self.selected_endpoint();
 
-        let mut entries: Vec<FsEntry> = files
-            .clone()
-            .unwrap_or_default()
+        if query != self.file_last_query || show_hidden != self.file_last_search_hidden {
+            self.file_last_query = query.clone();
+            self.file_last_search_hidden = show_hidden;
+            self.file_search_request_id += 1;
+            if query.len() >= 2
+                && let Some((ip, port)) = endpoint.clone()
+            {
+                state::send_action(AppAction::SearchRemote {
+                    ip,
+                    port,
+                    path: path.clone(),
+                    query: query.clone(),
+                    request_id: self.file_search_request_id,
+                    include_hidden: show_hidden,
+                });
+            }
+        }
+
+        let search_results = if query.is_empty() {
+            None
+        } else {
+            let search = state::get_remote_search().lock_or_recover().clone();
+            if search.request_id == self.file_search_request_id {
+                search.results
+            } else {
+                None
+            }
+        };
+        let source = search_results.unwrap_or_else(|| files.clone().unwrap_or_default());
+        let mut entries: Vec<FsEntry> = source
             .into_iter()
             .filter(|entry| show_hidden || !entry.name.starts_with('.'))
             .filter(|entry| query.is_empty() || entry.name.to_lowercase().contains(&query))
             .collect();
-        entries.sort_by_key(|entry| {
-            (
-                !matches!(entry.entry_type, FsEntryType::Directory),
-                entry.name.to_lowercase(),
-            )
-        });
+        entries.sort_by(|a, b| compare_entries(a, b, self.file_sort, self.file_sort_asc));
+        let selected_entries: Vec<FsEntry> = entries
+            .iter()
+            .filter(|entry| self.file_selected.contains(&entry.path))
+            .cloned()
+            .collect();
 
         // Fetch thumbnails progressively: a small budget per frame keeps the
         // list responsive while still filling in quickly.
@@ -124,6 +152,8 @@ impl App {
             } else {
                 None
             };
+            let is_selected = self.file_selected.contains(&entry.path);
+            let select_path = entry.path.clone();
 
             rows.push(
                 div()
@@ -137,6 +167,16 @@ impl App {
                     .border_color(theme.border_light)
                     .hover(|style| style.bg(theme.accent_light))
                     .cursor_pointer()
+                    .child(
+                        checkbox(theme, format!("file-select-{}", entry.path), is_selected)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                if !this.file_selected.remove(&select_path) {
+                                    this.file_selected.insert(select_path.clone());
+                                }
+                                cx.notify();
+                            })),
+                    )
                     .child(
                         div()
                             .flex_none()
@@ -291,8 +331,18 @@ impl App {
                         .border_color(theme.border)
                         .child(icon(IconName::Searching, 14.0, theme.text_tertiary))
                         .child(div().flex_1().child(self.file_search_input.clone()))
+                        .child(sort_button(theme, self.file_sort, cx))
+                        .child(sort_direction_button(theme, self.file_sort_asc, cx))
                         .child(hidden_toggle(theme, self.show_hidden_files, cx)),
                 )
+                .when(!selected_entries.is_empty(), |d| {
+                    d.child(selection_bar(
+                        theme,
+                        &selected_entries,
+                        endpoint.clone(),
+                        cx,
+                    ))
+                })
                 .child(
                     div()
                         .id("files-body")
@@ -561,6 +611,180 @@ fn scroll_metrics(handle: &gpui::ScrollHandle) -> Option<(f32, f32, f32, f32)> {
     let offset = (-f32::from(handle.offset().y)).clamp(0.0, max);
     let top = (track - thumb) * (offset / max);
     Some((track, thumb, top, max))
+}
+
+fn compare_entries(a: &FsEntry, b: &FsEntry, key: crate::app::FileSort, asc: bool) -> Ordering {
+    let dir_a = matches!(a.entry_type, FsEntryType::Directory);
+    let dir_b = matches!(b.entry_type, FsEntryType::Directory);
+    if dir_a != dir_b {
+        return if dir_a {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
+    }
+    let ordering = match key {
+        crate::app::FileSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+        crate::app::FileSort::Size => a.size.cmp(&b.size),
+        crate::app::FileSort::Date => a.modified.unwrap_or(0).cmp(&b.modified.unwrap_or(0)),
+    };
+    if asc { ordering } else { ordering.reverse() }
+}
+
+fn checkbox(theme: &Theme, id: String, checked: bool) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(18.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(if checked {
+            theme.accent.into()
+        } else {
+            theme.border
+        })
+        .bg(if checked {
+            theme.accent.into()
+        } else {
+            gpui::transparent_black()
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .when(checked, |d| {
+            d.child(icon(IconName::Check, 11.0, theme.bg_primary))
+        })
+}
+
+fn sort_button(
+    theme: &Theme,
+    sort: crate::app::FileSort,
+    cx: &mut Context<'_, App>,
+) -> Stateful<gpui::Div> {
+    div()
+        .id("files-sort")
+        .h(px(26.0))
+        .px(px(9.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.0))
+        .bg(theme.bg_tertiary)
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(theme.text_xs))
+        .text_color(theme.text_secondary)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.bg_hover))
+        .child(sort.label())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.file_sort = this.file_sort.next();
+            cx.notify();
+        }))
+}
+
+fn sort_direction_button(
+    theme: &Theme,
+    asc: bool,
+    cx: &mut Context<'_, App>,
+) -> Stateful<gpui::Div> {
+    div()
+        .id("files-sort-direction")
+        .h(px(26.0))
+        .px(px(8.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(7.0))
+        .bg(theme.bg_tertiary)
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(theme.text_xs))
+        .text_color(theme.text_secondary)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.bg_hover))
+        .child(if asc { "↑" } else { "↓" })
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.file_sort_asc = !this.file_sort_asc;
+            cx.notify();
+        }))
+}
+
+fn selection_bar(
+    theme: &Theme,
+    entries: &[FsEntry],
+    endpoint: Option<(String, u16)>,
+    cx: &mut Context<'_, App>,
+) -> impl IntoElement {
+    let entries = entries.to_vec();
+    let download_entries = entries.clone();
+    let count = entries.len();
+
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .px(px(16.0))
+        .py(px(8.0))
+        .bg(theme.bg_secondary)
+        .border_l_1()
+        .border_r_1()
+        .border_b_1()
+        .border_color(theme.border)
+        .child(
+            div()
+                .flex_1()
+                .text_size(px(theme.text_xs))
+                .text_color(theme.text_secondary)
+                .child(format!("{count} selected")),
+        )
+        .child(
+            div()
+                .id("files-download-selected")
+                .h(px(26.0))
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .rounded(px(7.0))
+                .bg(theme.accent)
+                .text_size(px(theme.text_xs))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.bg_primary)
+                .cursor_pointer()
+                .hover(|style| style.opacity(0.85))
+                .child("Download")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some((ip, port)) = endpoint.clone() {
+                        state::send_action(AppAction::DownloadEntries {
+                            ip,
+                            port,
+                            entries: download_entries.clone(),
+                        });
+                        this.file_selected.clear();
+                        cx.notify();
+                    }
+                })),
+        )
+        .child(
+            div()
+                .id("files-clear-selection")
+                .h(px(26.0))
+                .px(px(10.0))
+                .flex()
+                .items_center()
+                .rounded(px(7.0))
+                .bg(theme.bg_tertiary)
+                .text_size(px(theme.text_xs))
+                .text_color(theme.text_secondary)
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.bg_hover))
+                .child("Clear")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.file_selected.clear();
+                    cx.notify();
+                })),
+        )
 }
 
 fn hidden_toggle(theme: &Theme, on: bool, cx: &mut Context<'_, App>) -> impl IntoElement {

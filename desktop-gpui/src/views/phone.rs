@@ -1,11 +1,21 @@
-use gpui::{AnyElement, Context, FontWeight, IntoElement, Stateful, div, prelude::*, px};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use base64::Engine as _;
+use gpui::{
+    AnyElement, Context, FontWeight, Image, ImageFormat, ImageSource, IntoElement, ObjectFit,
+    Stateful, div, img, prelude::*, px,
+};
+use once_cell::sync::Lazy;
 
 use crate::app::{App, PhoneTab};
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
 use crate::state::{self, LockOrRecover};
 use crate::theme::Theme;
-use connected_core::telephony::{CallLogEntry, CallType, Contact, Conversation, SmsMessage};
+use connected_core::telephony::{
+    CallLogEntry, CallType, Contact, Conversation, MmsAttachment, SmsMessage,
+};
 
 impl App {
     pub(crate) fn render_phone(
@@ -532,6 +542,27 @@ fn message_bubble(theme: &Theme, message: &SmsMessage) -> impl IntoElement {
                     theme.text_primary
                 })
                 .child(message.body.clone())
+                .when_some(
+                    message
+                        .attachments
+                        .iter()
+                        .find(|attachment| {
+                            attachment.content_type.starts_with("image/")
+                                && attachment.data.is_some()
+                        })
+                        .and_then(mms_image),
+                    |d, attachment_image| {
+                        d.child(
+                            div().mt(px(6.0)).child(
+                                img(ImageSource::Image(attachment_image))
+                                    .max_w(px(240.0))
+                                    .max_h(px(200.0))
+                                    .rounded(px(8.0))
+                                    .object_fit(ObjectFit::Contain),
+                            ),
+                        )
+                    },
+                )
                 .when(!message.attachments.is_empty(), |d| {
                     d.child(div().mt(px(3.0)).text_size(px(10.0)).child(format!(
                         "{} attachment{}",
@@ -964,4 +995,56 @@ fn conversation_display_name(conversation: &Conversation) -> String {
         .cloned()
         .or_else(|| conversation.addresses.first().cloned())
         .unwrap_or_else(|| "Unknown".to_string())
+}
+
+static MMS_IMAGES: Lazy<Mutex<HashMap<String, Arc<Image>>>> =
+    Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn mms_image(attachment: &MmsAttachment) -> Option<Arc<Image>> {
+    let encoded = attachment.data.as_ref()?;
+    let key = attachment.id.clone();
+    {
+        let cache = MMS_IMAGES.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(image) = cache.get(&key) {
+            return Some(image.clone());
+        }
+    }
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    let format = gpui_image_format(image::guess_format(&bytes).ok()?)?;
+    let image = Arc::new(Image {
+        format,
+        id: hash_bytes(&bytes),
+        bytes,
+    });
+
+    let mut cache = MMS_IMAGES.lock().unwrap_or_else(|error| error.into_inner());
+    if cache.len() > 128 {
+        cache.clear();
+    }
+    cache.insert(key, image.clone());
+    Some(image)
+}
+
+fn gpui_image_format(format: image::ImageFormat) -> Option<ImageFormat> {
+    use image::ImageFormat as Source;
+    Some(match format {
+        Source::Png => ImageFormat::Png,
+        Source::Jpeg => ImageFormat::Jpeg,
+        Source::WebP => ImageFormat::Webp,
+        Source::Gif => ImageFormat::Gif,
+        Source::Bmp => ImageFormat::Bmp,
+        Source::Tiff => ImageFormat::Tiff,
+        Source::Ico => ImageFormat::Ico,
+        _ => return None,
+    })
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
 }

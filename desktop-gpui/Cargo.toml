@@ -32,6 +32,7 @@ arboard = { version = "3.6", features = ["wayland-data-control"] }
 once_cell.workspace = true
 rustls.workspace = true
 mime_guess.workspace = true
+base64 = "0.23"
 uuid.workspace = true
 url = "2"
 notify-rust = "4.11"

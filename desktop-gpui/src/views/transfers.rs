@@ -121,6 +121,251 @@ impl App {
             .into_any_element(),
         }
     }
+
+    pub(crate) fn render_transfer_requests_modal(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let mut requests: Vec<FileTransferRequest> = state::get_file_transfer_requests()
+            .lock_or_recover()
+            .values()
+            .cloned()
+            .collect();
+        if requests.is_empty() {
+            return div().into_any_element();
+        }
+        requests.sort_by_key(|request| request.timestamp);
+
+        let all_accept: Vec<String> = requests.iter().map(|request| request.id.clone()).collect();
+        let all_reject = all_accept.clone();
+        let count = requests.len();
+
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for request in requests {
+            let accept = request.id.clone();
+            let reject = request.id.clone();
+            rows.push(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .px(px(20.0))
+                    .py(px(14.0))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(36.0))
+                            .rounded(px(10.0))
+                            .bg(theme.warning.opacity(0.14))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(IconName::Warning, 18.0, theme.warning)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(theme.text_sm))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_primary)
+                                    .truncate()
+                                    .child(request.filename.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(theme.text_xs))
+                                    .text_color(theme.text_tertiary)
+                                    .truncate()
+                                    .child(format!(
+                                        "From {} · {}",
+                                        request.from_device,
+                                        format_bytes(request.size)
+                                    )),
+                            ),
+                    )
+                    .child(
+                        modal_action(
+                            theme,
+                            format!("transfer-reject-{}", request.id),
+                            "Reject",
+                            false,
+                        )
+                        .on_click(cx.listener(move |_this, _, _, cx| {
+                            state::send_action(AppAction::RejectFileTransfer {
+                                transfer_id: reject.clone(),
+                            });
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        modal_action(
+                            theme,
+                            format!("transfer-accept-{}", request.id),
+                            "Accept",
+                            true,
+                        )
+                        .on_click(cx.listener(move |_this, _, _, cx| {
+                            state::send_action(AppAction::AcceptFileTransfer {
+                                transfer_id: accept.clone(),
+                            });
+                            cx.notify();
+                        })),
+                    )
+                    .into_any_element(),
+            );
+        }
+
+        div()
+            .id("transfer-requests-modal")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.6))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .w(gpui::relative(0.9))
+                    .max_w(px(560.0))
+                    .flex()
+                    .flex_col()
+                    .rounded(px(theme.radius_2xl))
+                    .bg(theme.bg_card)
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden()
+                    .shadow(vec![
+                        gpui::BoxShadow::new(px(0.0), px(12.0), theme.shadow_strong)
+                            .blur_radius(px(40.0)),
+                    ])
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.0))
+                            .px(px(20.0))
+                            .py(px(18.0))
+                            .border_b_1()
+                            .border_color(theme.border)
+                            .child(
+                                div()
+                                    .text_size(px(theme.text_xl))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_primary)
+                                    .child("Incoming File Transfer"),
+                            )
+                            .when(count > 1, |d| {
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(
+                                            modal_action(
+                                                theme,
+                                                "transfer-reject-all".to_string(),
+                                                "Reject All",
+                                                false,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |_this, _, _, cx| {
+                                                    for id in &all_reject {
+                                                        state::send_action(
+                                                            AppAction::RejectFileTransfer {
+                                                                transfer_id: id.clone(),
+                                                            },
+                                                        );
+                                                    }
+                                                    cx.notify();
+                                                }),
+                                            ),
+                                        )
+                                        .child(
+                                            modal_action(
+                                                theme,
+                                                "transfer-accept-all".to_string(),
+                                                "Accept All",
+                                                true,
+                                            )
+                                            .on_click(
+                                                cx.listener(move |_this, _, _, cx| {
+                                                    for id in &all_accept {
+                                                        state::send_action(
+                                                            AppAction::AcceptFileTransfer {
+                                                                transfer_id: id.clone(),
+                                                            },
+                                                        );
+                                                    }
+                                                    cx.notify();
+                                                }),
+                                            ),
+                                        ),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("transfer-requests-list")
+                            .flex()
+                            .flex_col()
+                            .max_h(gpui::relative(0.65))
+                            .overflow_y_scroll()
+                            .children(rows),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+fn modal_action(
+    theme: &Theme,
+    id: String,
+    label: &'static str,
+    primary: bool,
+) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(30.0))
+        .px(px(12.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(8.0))
+        .bg(if primary {
+            gpui::Hsla::from(theme.accent)
+        } else {
+            theme.error_light
+        })
+        .border_1()
+        .border_color(if primary {
+            theme.accent
+        } else {
+            theme.error.opacity(0.4)
+        })
+        .text_size(px(theme.text_xs))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if primary {
+            theme.bg_primary
+        } else {
+            theme.error
+        })
+        .cursor_pointer()
+        .hover(|style| style.opacity(0.85))
+        .child(label)
 }
 
 fn transfer_status_card(

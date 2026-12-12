@@ -66,6 +66,31 @@ pub enum Dialog {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileSort {
+    Name,
+    Size,
+    Date,
+}
+
+impl FileSort {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Size => "Size",
+            Self::Date => "Date",
+        }
+    }
+
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Name => Self::Size,
+            Self::Size => Self::Date,
+            Self::Date => Self::Name,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhoneTab {
     Messages,
     Contacts,
@@ -101,6 +126,12 @@ pub struct App {
     pub(crate) thumbnail_path: String,
     pub(crate) files_scroll: gpui::ScrollHandle,
     pub(crate) files_scroll_hovered: bool,
+    pub(crate) file_sort: FileSort,
+    pub(crate) file_sort_asc: bool,
+    pub(crate) file_selected: std::collections::HashSet<String>,
+    pub(crate) file_search_request_id: u64,
+    pub(crate) file_last_query: String,
+    pub(crate) file_last_search_hidden: bool,
     #[cfg(target_os = "linux")]
     pub(crate) tray: Option<crate::tray::TrayHandle>,
     last_devices_hash: u64,
@@ -242,6 +273,12 @@ impl App {
             thumbnail_path: String::new(),
             files_scroll: gpui::ScrollHandle::new(),
             files_scroll_hovered: false,
+            file_sort: FileSort::Name,
+            file_sort_asc: true,
+            file_selected: std::collections::HashSet::new(),
+            file_search_request_id: 0,
+            file_last_query: String::new(),
+            file_last_search_hidden: false,
             #[cfg(target_os = "linux")]
             tray,
             last_devices_hash,
@@ -778,6 +815,7 @@ impl App {
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
+                .child(self.render_transfer_bar(theme, cx))
                 .child(self.render_device_header(theme, cx).into_any_element())
                 .child(
                     div()
@@ -797,6 +835,7 @@ impl App {
                 .min_w_0()
                 .min_h_0()
                 .overflow_hidden()
+                .child(self.render_transfer_bar(theme, cx))
                 .child(body)
                 .into_any_element()
         };
@@ -810,6 +849,7 @@ impl App {
         let notification_element = self.render_notifications(theme).into_any_element();
         let pairing_element = (!self.pairing_requests.is_empty())
             .then(|| self.render_pairing_modal(theme, cx).into_any_element());
+        let transfer_modal_element = self.render_transfer_requests_modal(theme, cx);
 
         let mut frame = div()
             .relative()
@@ -836,6 +876,7 @@ impl App {
         if let Some(pairing_element) = pairing_element {
             frame = frame.child(pairing_element);
         }
+        frame = frame.child(transfer_modal_element);
 
         if let Some(dialog_element) = dialog_element {
             frame = frame.child(dialog_element);

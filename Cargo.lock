@@ -1313,6 +1313,7 @@ version = "3.5.4"
 dependencies = [
  "arboard",
  "ashpd 0.14.3",
+ "base64 0.23.1",
  "block2 0.6.2",
  "connected-core",
  "core-foundation",
