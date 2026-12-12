@@ -33,6 +33,9 @@ build-options:
 modules:
   - name: rust
     buildsystem: simple
+    build-options:
+      strip: false
+      no-debuginfo: true
     build-commands:
       - ./install.sh --prefix=/app --disable-ldconfig
     sources:
