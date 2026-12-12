@@ -34,7 +34,7 @@ if-addrs = "0.16"
 base64 = "0.23"
 libc = "0.2"
 blake3 = "1.8"
-walkdir = "2.5"
+walkdir = "3.1"
 reqwest = { version = "0.13", features = ["rustls"], default-features = false }
 semver = "1.0"
 minisign-verify.workspace = true

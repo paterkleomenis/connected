@@ -7995,6 +7995,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/walkdir/walkdir-3.1.0.crate",
+        "sha256": "6897e18abc193f58aec41069822e567ed64bd0a906f9fcf8165cc6e64c0f4ed7",
+        "dest": "cargo/vendor/walkdir-3.1.0"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"6897e18abc193f58aec41069822e567ed64bd0a906f9fcf8165cc6e64c0f4ed7\", \"files\": {}}",
+        "dest": "cargo/vendor/walkdir-3.1.0",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/want/want-0.3.2.crate",
         "sha256": "ec4cdd0dd910afe868b7ef477227d8d538b46b3075031afee8a9f2acb0a2ed0b",
         "dest": "cargo/vendor/want-0.3.2"
