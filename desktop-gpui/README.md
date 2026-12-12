@@ -17,17 +17,21 @@ Feature set:
   store, settings, clipboard monitor, MPRIS and the controller loop.
 - **Devices**: discovery, online/offline/discovered states, pairing mode,
   pair, trust/reject pairing requests, unpair, rename.
-- **Transfers**: send files or folders (native picker), drag files onto the
-  window, accept/reject incoming transfers, live progress bar, cancel.
+- **Transfers**: send files or folders (native picker), a global transfer bar,
+  a blocking incoming-transfer modal with per-item and bulk Accept/Reject,
+  live progress and cancel.
 - **Clipboard**: sync toggle, send the system clipboard or custom text,
   received content with "copy to system clipboard".
-- **Files**: remote directory browser, breadcrumb path, up/refresh, client-side
-  filter, per-file download, and a preview modal with image zoom, previous/next
-  navigation, save-to-downloads, and open-in-default-app.
+- **Files**: remote directory browser with name/size/date sorting, hidden-file
+  toggle, multi-select and bulk download, remote recursive search, per-file
+  download, and image thumbnails. Non-text files open in the platform default
+  application; video/audio stream through a localhost HTTP range proxy.
+  Text files keep an in-app preview with zoom, navigation, save, and
+  open-in-default-app.
 - **Media**: now playing, play/pause/next/previous, volume, MPRIS bridge on
   Linux.
 - **Phone**: conversations + message thread + compose, contacts, call history,
-  sync buttons, call-back actions.
+  inline MMS images, sync buttons, call-back actions.
 - **Settings**: theme, device rename, clipboard/media/remote-input/remote-
   commands toggles, phone auto-sync, notifications, tray, autostart, download
   and shared folders, update check/install.
@@ -40,8 +44,10 @@ Known gaps (tracked for the beta):
 
 - Linux tray is implemented with `ksni`; Windows/macOS trays are not yet.
 - The Windows firewall elevation helper from the Dioxus app is not ported.
-- Remote recursive search runs client-side over the current folder.
-- MMS attachments are labelled but not rendered inline.
+- Release packaging, updater assets, and CI still build the Dioxus app. The
+  GPUI binary is not yet the default release artifact.
+- Windows/macOS builds and runtime behavior have not been verified.
+- External drag-and-drop into the send dialog is not wired yet.
 - GPUI is pre-1.0. The dependency is pinned to `=0.3.0`.
 
 ## Run
