@@ -1,9 +1,8 @@
 # Connected Desktop — GPUI alpha
 
 A native GPUI front-end for Connected, replacing the Dioxus WebView UI.
-Linux release builds (AppImage, Flatpak, RPM, AUR and the Linux binary) now
-package this app. Windows and macOS still package the Dioxus app until their
-GPUI trays and runtime behavior are verified.
+Linux release builds (AppImage, Flatpak, RPM, AUR and the Linux binary), the
+Windows MSIX and the macOS app bundle/DMG all package this app.
 
 ## Status
 
@@ -36,19 +35,19 @@ Feature set:
 - **Settings**: theme, device rename, clipboard/media/remote-input/remote-
   commands toggles, phone auto-sync, notifications, tray, autostart, download
   and shared folders, update check/install.
-- Linux tray with Open/Hide, per-device Send Files/Send Clipboard, volume/mute,
-  refresh, and remote shutdown/restart/sign-out for desktop peers.
+- Native tray on Linux (`ksni`), Windows and macOS (`tray-icon`/`muda`) with
+  Open/Hide, per-device Send Files/Send Clipboard, volume/mute, refresh, and
+  remote shutdown/restart/sign-out for desktop peers.
 - Single-instance wakeup, hidden autostart launch, close-to-tray when a tray
   is available, system notifications and in-app toasts.
 
 Known gaps (tracked for the beta):
 
-- Linux tray is implemented with `ksni`; Windows/macOS trays are not yet.
-- The Windows firewall elevation helper from the Dioxus app is not ported.
-- Windows/macOS builds and runtime behavior have not been verified, so those
-  release jobs still package the Dioxus app.
-- Linux packaging scripts now build the GPUI binary; AppImage/Flatpak/RPM need
-  a real CI/release run before the switch is declared complete.
+- Windows/macOS CI builds the app and packages it, but runtime behavior
+  (tray click handling, close-to-background, macOS vibrancy and the app menu)
+  still needs a manual pass on real hardware.
+- Linux packaging scripts build the GPUI binary and AppImage/Flatpak/RPM are
+  green in CI; a signed release run is still pending.
 - External drag-and-drop into the send dialog is not wired yet.
 - GPUI is pre-1.0. The dependency is pinned to `=0.3.0`.
 
@@ -77,9 +76,8 @@ Requirements:
   cargo run -p connected-desktop-gpui
   ```
 
-The crate is a workspace member but is excluded from `default-members`, so
-`cargo build` / release pipelines keep building the shipping app. Build it
-explicitly with `-p connected-desktop-gpui`.
+The crate is in `default-members`, so a plain `cargo build` builds the GPUI
+app. It can also be built explicitly with `-p connected-desktop-gpui`.
 
 ## Layout
 
@@ -90,7 +88,7 @@ src/
   theme.rs             design tokens from styles.css
   assets.rs            embedded icon AssetSource
   icons_data.rs        generated; see tools/extract_icons.py
-  tray.rs              Linux StatusNotifierItem (ksni)
+  tray.rs              Linux StatusNotifierItem (ksni); Windows/macOS tray-icon
   components/
     controls.rs        buttons, toggle, progress bar, chips, helpers
     icon.rs            generated icon enum + svg element
@@ -116,6 +114,7 @@ src/
   mpris_server.rs       |
   remote_*.rs           |
   windows_audio.rs      |
+  windows_firewall.rs   |
   macos_media.rs       /
 ```
 

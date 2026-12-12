@@ -84,6 +84,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+windows_firewall = "0.8"
 windows = { version = "0.101", features = [
   "Foundation",
   "Foundation_Collections",
