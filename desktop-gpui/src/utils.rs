@@ -91,6 +91,9 @@ fn reset_clipboard() {
 
 /// Open a URL with the platform's default handler.
 pub fn open_url_with_default_app(url: &str, mime: &str) -> Result<(), String> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = mime;
+
     #[cfg(target_os = "linux")]
     {
         // Prefer the default application registered for the media MIME type

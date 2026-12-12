@@ -6,7 +6,7 @@
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 
-use windows_firewall::{Action, Direction, FirewallRule, Port, Protocol, get_rule};
+use ::windows_firewall::{Action, Direction, FirewallRule, Port, Protocol, get_rule};
 
 pub const INSTALL_ARG: &str = "--install-firewall-rules";
 
