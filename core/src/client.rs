@@ -924,6 +924,102 @@ impl ConnectedClient {
         Ok(offset)
     }
 
+    /// Fetch metadata (including size) for a remote file.
+    pub async fn fs_get_metadata(
+        &self,
+        target_ip: IpAddr,
+        target_port: u16,
+        remote_path: String,
+    ) -> Result<crate::filesystem::FsEntry> {
+        use crate::filesystem::{FilesystemMessage, STREAM_TYPE_FS};
+
+        let addr = SocketAddr::new(target_ip, target_port);
+        let peer_version = self.peer_version_for_endpoint(target_ip, target_port);
+        let (mut send, mut recv) = self.transport.open_stream(addr, STREAM_TYPE_FS).await?;
+
+        let req = FilesystemMessage::GetMetadataRequest { path: remote_path };
+        send_fs_message(&mut send, &req, peer_version).await?;
+        let resp: FilesystemMessage = recv_fs_message(&mut recv).await?;
+        match resp {
+            FilesystemMessage::GetMetadataResponse { entry } => Ok(entry),
+            FilesystemMessage::Error { message } => Err(ConnectedError::Protocol(message)),
+            _ => Err(ConnectedError::Protocol(
+                "Unexpected metadata response".to_string(),
+            )),
+        }
+    }
+
+    /// Stream `size` bytes starting at `offset` from a remote file into `writer`.
+    ///
+    /// Used by the desktop's localhost HTTP range proxy so external media
+    /// players can start playing immediately and seek without waiting for a
+    /// full download.
+    pub async fn fs_stream_range<W>(
+        &self,
+        target_ip: IpAddr,
+        target_port: u16,
+        remote_path: String,
+        offset: u64,
+        size: u64,
+        writer: &mut W,
+    ) -> Result<u64>
+    where
+        W: tokio::io::AsyncWrite + Unpin + Send,
+    {
+        use crate::filesystem::{FilesystemMessage, STREAM_TYPE_FS};
+        use tokio::io::AsyncWriteExt;
+
+        let addr = SocketAddr::new(target_ip, target_port);
+        let peer_version = self.peer_version_for_endpoint(target_ip, target_port);
+        let (mut send, mut recv) = self.transport.open_stream(addr, STREAM_TYPE_FS).await?;
+
+        let chunk_size = 4 * 1024 * 1024u64;
+        let end = offset.saturating_add(size);
+        let mut position = offset;
+        let mut written = 0u64;
+
+        while position < end {
+            let requested = std::cmp::min(chunk_size, end - position);
+            let req = FilesystemMessage::ReadFileRequest {
+                path: remote_path.clone(),
+                offset: position,
+                size: requested,
+            };
+            send_fs_message(&mut send, &req, peer_version).await?;
+            let resp: FilesystemMessage = recv_fs_message(&mut recv).await?;
+
+            match resp {
+                FilesystemMessage::ReadFileResponse { data } => {
+                    if data.is_empty() {
+                        return Err(ConnectedError::Io(std::io::Error::new(
+                            std::io::ErrorKind::UnexpectedEof,
+                            "unexpected EOF while streaming file data",
+                        )));
+                    }
+                    let data = if data.len() as u64 > requested {
+                        &data[..requested as usize]
+                    } else {
+                        &data[..]
+                    };
+                    writer.write_all(data).await.map_err(ConnectedError::Io)?;
+                    position += data.len() as u64;
+                    written += data.len() as u64;
+                }
+                FilesystemMessage::Error { message } => {
+                    return Err(ConnectedError::Protocol(message));
+                }
+                _ => {
+                    return Err(ConnectedError::Protocol(
+                        "Unexpected response while streaming file data".to_string(),
+                    ));
+                }
+            }
+        }
+
+        writer.flush().await.map_err(ConnectedError::Io)?;
+        Ok(written)
+    }
+
     /// Download a file with progress callback
     pub async fn fs_download_file_with_progress<F>(
         &self,

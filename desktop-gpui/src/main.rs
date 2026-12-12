@@ -23,6 +23,7 @@ mod mpris_server;
 mod remote_commands;
 mod remote_input;
 mod state;
+mod stream_server;
 mod theme;
 mod tray;
 mod utils;
@@ -31,14 +32,15 @@ mod views;
 mod windows_audio;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use components::input::{
     Backspace, Copy, Cut, Delete, End, Home, Left, Paste, Right, SelectAll, SelectLeft,
     SelectRight, ShowCharacterPalette, Submit,
 };
 use gpui::{
-    AppContext as _, Bounds, KeyBinding, TaskExt as _, TitlebarOptions, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowOptions, actions, px, size,
+    AppContext as _, Bounds, KeyBinding, QuitMode, TaskExt as _, TitlebarOptions,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions, actions, px, size,
 };
 #[cfg(target_os = "macos")]
 use gpui::{Menu, MenuItem, SystemMenuType};
@@ -69,8 +71,8 @@ fn main() {
     // alongside the shipping Dioxus build during the transition.
     let instance_name = std::env::var("CONNECTED_GPUI_INSTANCE").unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
-            let mut path = dirs::data_local_dir()
-                .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
+            let mut path =
+                dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
             path.push("connected-gpui-alpha");
             let _ = std::fs::create_dir_all(&path);
             path.push("connected-desktop-gpui-alpha.lock");
@@ -117,49 +119,96 @@ fn main() {
     let launched_from_autostart = std::env::args().any(|arg| arg == autostart::AUTOSTART_ARG);
     let icon = app_icon();
 
-    application().with_assets(assets::Assets).run(move |cx| {
-        theme::init(cx);
-        #[cfg(target_os = "macos")]
-        set_menus(cx);
-        cx.bind_keys([
-            KeyBinding::new("backspace", Backspace, Some("TextInput")),
-            KeyBinding::new("delete", Delete, Some("TextInput")),
-            KeyBinding::new("left", Left, Some("TextInput")),
-            KeyBinding::new("right", Right, Some("TextInput")),
-            KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
-            KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
-            KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
-            KeyBinding::new("cmd-v", Paste, Some("TextInput")),
-            KeyBinding::new("cmd-c", Copy, Some("TextInput")),
-            KeyBinding::new("cmd-x", Cut, Some("TextInput")),
-            KeyBinding::new("home", Home, Some("TextInput")),
-            KeyBinding::new("end", End, Some("TextInput")),
-            KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
-            KeyBinding::new("enter", Submit, Some("TextInput")),
-        ]);
+    application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(QuitMode::Explicit)
+        .run(move |cx| {
+            theme::init(cx);
+            #[cfg(target_os = "macos")]
+            set_menus(cx);
+            cx.bind_keys([
+                KeyBinding::new("backspace", Backspace, Some("TextInput")),
+                KeyBinding::new("delete", Delete, Some("TextInput")),
+                KeyBinding::new("left", Left, Some("TextInput")),
+                KeyBinding::new("right", Right, Some("TextInput")),
+                KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
+                KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
+                KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
+                KeyBinding::new("cmd-v", Paste, Some("TextInput")),
+                KeyBinding::new("cmd-c", Copy, Some("TextInput")),
+                KeyBinding::new("cmd-x", Cut, Some("TextInput")),
+                KeyBinding::new("home", Home, Some("TextInput")),
+                KeyBinding::new("end", End, Some("TextInput")),
+                KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
+                KeyBinding::new("enter", Submit, Some("TextInput")),
+            ]);
 
-        let bounds = Bounds::centered(None, size(px(1100.0), px(700.0)), cx);
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(900.0), px(600.0))),
-            window_decorations: Some(WindowDecorations::Client),
-            window_background: background_appearance(),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Connected".into()),
-                appears_transparent: cfg!(any(target_os = "windows", target_os = "macos")),
-                traffic_light_position: None,
-            }),
-            app_id: Some("io.github.paterkleomenis.Connected".to_string()),
-            show: !launched_from_autostart,
-            icon,
-            ..Default::default()
-        };
+            open_main_window(cx, &icon, !launched_from_autostart);
 
-        cx.open_window(options, |window, cx| cx.new(|cx| app::App::new(window, cx)))
-            .detach_and_log_err(cx);
+            // Keep the app alive with no windows (QuitMode::Explicit) and reopen
+            // the window when the tray asks for it.
+            let icon_for_task = icon.clone();
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(250))
+                        .await;
 
-        cx.activate(true);
-    });
+                    let wakeup = ipc::take_wakeup_request();
+                    let hide = ipc::take_hide_request();
+                    let windows = cx.update(|cx| cx.windows());
+
+                    if wakeup {
+                        if windows.is_empty() {
+                            let icon = icon_for_task.clone();
+                            cx.update(|cx| open_main_window(cx, &icon, true));
+                        } else {
+                            for handle in windows {
+                                let _ = cx.update_window(handle, |_, window, _| {
+                                    window.activate_window();
+                                });
+                            }
+                        }
+                        ipc::set_window_visible(true);
+                    } else if hide {
+                        for handle in windows {
+                            let _ = cx.update_window(handle, |_, window, _| {
+                                window.minimize_window();
+                            });
+                        }
+                        ipc::set_window_visible(false);
+                    } else if cx.update(|cx| cx.windows().is_empty()) {
+                        ipc::set_window_visible(false);
+                    }
+                }
+            })
+            .detach();
+
+            cx.activate(true);
+        });
+}
+
+fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>, show: bool) {
+    tracing::info!("Opening main window (show={show})");
+    let bounds = Bounds::centered(None, size(px(1100.0), px(700.0)), cx);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(900.0), px(600.0))),
+        window_decorations: Some(WindowDecorations::Client),
+        window_background: background_appearance(),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Connected".into()),
+            appears_transparent: cfg!(any(target_os = "windows", target_os = "macos")),
+            traffic_light_position: None,
+        }),
+        app_id: Some("io.github.paterkleomenis.Connected".to_string()),
+        show,
+        icon: icon.clone(),
+        ..Default::default()
+    };
+
+    cx.open_window(options, |window, cx| cx.new(|cx| app::App::new(window, cx)))
+        .detach_and_log_err(cx);
 }
 
 fn background_appearance() -> WindowBackgroundAppearance {

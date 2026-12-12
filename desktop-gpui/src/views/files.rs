@@ -1,4 +1,10 @@
-use gpui::{AnyElement, Context, FontWeight, IntoElement, div, prelude::*, px};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui::{
+    AnyElement, Context, FontWeight, Image, ImageFormat, ImageSource, IntoElement, MouseButton,
+    ObjectFit, div, img, point, prelude::*, px,
+};
 
 use crate::app::App;
 use crate::components::controls::format_bytes;
@@ -34,6 +40,19 @@ impl App {
         let path = state::get_current_remote_path().lock_or_recover().clone();
         let files = state::get_current_remote_files().lock_or_recover().clone();
         let query = self.file_search_input.read(cx).content().to_lowercase();
+        let cache_scope = format!(
+            "{}:{}",
+            self.selected_device.as_deref().unwrap_or_default(),
+            path
+        );
+        if self.thumbnail_path != cache_scope {
+            self.thumbnail_path = cache_scope;
+            self.thumbnail_cache.clear();
+            self.thumbnail_requested.clear();
+            self.thumbnail_failed.clear();
+            self.files_scroll.set_offset(point(px(0.0), px(0.0)));
+        }
+        let show_hidden = self.show_hidden_files;
         let device_name = self
             .selected_device_info()
             .map(|device| device.name.clone())
@@ -45,6 +64,7 @@ impl App {
             .clone()
             .unwrap_or_default()
             .into_iter()
+            .filter(|entry| show_hidden || !entry.name.starts_with('.'))
             .filter(|entry| query.is_empty() || entry.name.to_lowercase().contains(&query))
             .collect();
         entries.sort_by_key(|entry| {
@@ -53,6 +73,40 @@ impl App {
                 entry.name.to_lowercase(),
             )
         });
+
+        // Fetch thumbnails progressively: a small budget per frame keeps the
+        // list responsive while still filling in quickly.
+        if let Some((ip, port)) = endpoint.clone() {
+            let mut budget = 4;
+            for entry in entries
+                .iter()
+                .filter(|entry| !matches!(entry.entry_type, FsEntryType::Directory))
+                .filter(|entry| is_image_name(&entry.name))
+            {
+                if budget == 0 {
+                    break;
+                }
+                if self.thumbnail_cache.contains_key(&entry.path)
+                    || self.thumbnail_failed.contains(&entry.path)
+                {
+                    continue;
+                }
+                let due = self
+                    .thumbnail_requested
+                    .get(&entry.path)
+                    .is_none_or(|requested| requested.elapsed() > Duration::from_secs(30));
+                if due {
+                    state::send_action(AppAction::GetThumbnail {
+                        ip: ip.clone(),
+                        port,
+                        path: entry.path.clone(),
+                    });
+                    self.thumbnail_requested
+                        .insert(entry.path.clone(), Instant::now());
+                    budget -= 1;
+                }
+            }
+        }
 
         let parent = parent_path(&path);
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -65,6 +119,11 @@ impl App {
             let download_path = entry.path.clone();
             let download_name = entry.name.clone();
             let download_endpoint = endpoint.clone();
+            let thumbnail = if !is_dir && is_image_name(&entry.name) {
+                self.thumbnail_for(&entry.path)
+            } else {
+                None
+            };
 
             rows.push(
                 div()
@@ -78,15 +137,32 @@ impl App {
                     .border_color(theme.border_light)
                     .hover(|style| style.bg(theme.accent_light))
                     .cursor_pointer()
-                    .child(icon(
-                        if is_dir {
-                            IconName::Folder
-                        } else {
-                            IconName::File
-                        },
-                        18.0,
-                        theme.text_tertiary,
-                    ))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(24.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(if let Some(image) = thumbnail.clone() {
+                                img(ImageSource::Image(image))
+                                    .size(px(24.0))
+                                    .object_fit(ObjectFit::Cover)
+                                    .rounded(px(4.0))
+                                    .into_any_element()
+                            } else {
+                                icon(
+                                    if is_dir {
+                                        IconName::Folder
+                                    } else {
+                                        IconName::File
+                                    },
+                                    18.0,
+                                    theme.text_tertiary,
+                                )
+                                .into_any_element()
+                            }),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -131,13 +207,23 @@ impl App {
                         if is_dir {
                             this.open_remote_path(open_path.clone(), cx);
                         } else if let Some((ip, port)) = preview_endpoint.clone() {
-                            state::send_action(AppAction::PreviewFile {
-                                ip,
-                                port,
-                                remote_path: preview_path.clone(),
-                                filename: preview_name.clone(),
-                            });
-                            cx.notify();
+                            if opens_externally(&preview_name) {
+                                state::send_action(AppAction::OpenRemoteFile {
+                                    ip,
+                                    port,
+                                    remote_path: preview_path.clone(),
+                                    filename: preview_name.clone(),
+                                });
+                                cx.notify();
+                            } else {
+                                this.open_preview(
+                                    ip,
+                                    port,
+                                    preview_path.clone(),
+                                    preview_name.clone(),
+                                    cx,
+                                );
+                            }
                         }
                     }))
                     .into_any_element(),
@@ -177,6 +263,7 @@ impl App {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&self.files_scroll)
                 .children(rows)
                 .into_any_element()
         };
@@ -203,12 +290,13 @@ impl App {
                         .border_b_1()
                         .border_color(theme.border)
                         .child(icon(IconName::Searching, 14.0, theme.text_tertiary))
-                        .child(div().flex_1().child(self.file_search_input.clone())),
+                        .child(div().flex_1().child(self.file_search_input.clone()))
+                        .child(hidden_toggle(theme, self.show_hidden_files, cx)),
                 )
                 .child(
                     div()
+                        .id("files-body")
                         .flex()
-                        .flex_col()
                         .flex_1()
                         .min_h_0()
                         .overflow_hidden()
@@ -219,7 +307,20 @@ impl App {
                         .border_color(theme.border)
                         .rounded_bl(px(theme.radius_lg))
                         .rounded_br(px(theme.radius_lg))
-                        .child(list),
+                        .on_hover(cx.listener(|this, hovered, _, cx| {
+                            if this.files_scroll_hovered != *hovered {
+                                this.files_scroll_hovered = *hovered;
+                                cx.notify();
+                            }
+                        }))
+                        .child(div().flex().flex_col().flex_1().min_h_0().child(list))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(12.0))
+                                .h_full()
+                                .child(self.render_files_scrollbar(theme, cx)),
+                        ),
                 ),
         )
     }
@@ -345,6 +446,200 @@ fn icon_square(theme: &Theme, id: String, icon_name: IconName) -> gpui::Stateful
         .cursor_pointer()
         .hover(|style| style.bg(theme.bg_hover))
         .child(icon(icon_name, 14.0, theme.text_secondary))
+}
+
+impl App {
+    fn thumbnail_for(&mut self, path: &str) -> Option<Arc<Image>> {
+        if let Some(image) = self.thumbnail_cache.get(path) {
+            return Some(image.clone());
+        }
+
+        let bytes = state::get_thumbnails()
+            .lock_or_recover()
+            .get(path)
+            .cloned()?;
+        let format = match image::guess_format(&bytes) {
+            Ok(format) => gpui_image_format(format),
+            Err(_) => None,
+        };
+        let Some(format) = format else {
+            self.thumbnail_failed.insert(path.to_string());
+            return None;
+        };
+
+        let id = hash_bytes(&bytes);
+        let image = Arc::new(Image { format, bytes, id });
+        self.thumbnail_cache.insert(path.to_string(), image.clone());
+        Some(image)
+    }
+}
+
+impl App {
+    fn render_files_scrollbar(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> AnyElement {
+        let Some((_track, thumb, top, _max)) = scroll_metrics(&self.files_scroll) else {
+            return div().into_any_element();
+        };
+        let opacity = if self.files_scroll_hovered { 1.0 } else { 0.45 };
+
+        div()
+            .id("files-scrollbar")
+            .relative()
+            .w_full()
+            .h_full()
+            .child(
+                div()
+                    .absolute()
+                    .top(px(4.0))
+                    .bottom(px(4.0))
+                    .left(px(4.0))
+                    .right(px(4.0))
+                    .rounded(px(4.0))
+                    .bg(theme.bg_hover.opacity(0.25)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(top + 4.0))
+                    .left(px(3.0))
+                    .right(px(3.0))
+                    .h(px(thumb))
+                    .rounded(px(3.0))
+                    .bg(theme.text_tertiary.opacity(0.8)),
+            )
+            .opacity(opacity)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    let Some((track_h, thumb_h, _, max)) = scroll_metrics(&this.files_scroll)
+                    else {
+                        return;
+                    };
+                    let bounds = this.files_scroll.bounds();
+                    let track_top = f32::from(bounds.top()) + 4.0;
+                    let ratio = ((f32::from(event.position.y) - track_top - thumb_h / 2.0)
+                        / (track_h - thumb_h).max(1.0))
+                    .clamp(0.0, 1.0);
+                    this.files_scroll
+                        .set_offset(point(px(0.0), px(-(ratio * max))));
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let Some((track_h, thumb_h, _, max)) = scroll_metrics(&this.files_scroll)
+                    else {
+                        return;
+                    };
+                    let bounds = this.files_scroll.bounds();
+                    let track_top = f32::from(bounds.top()) + 4.0;
+                    let ratio = ((f32::from(event.position.y) - track_top - thumb_h / 2.0)
+                        / (track_h - thumb_h).max(1.0))
+                    .clamp(0.0, 1.0);
+                    this.files_scroll
+                        .set_offset(point(px(0.0), px(-(ratio * max))));
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+}
+
+fn scroll_metrics(handle: &gpui::ScrollHandle) -> Option<(f32, f32, f32, f32)> {
+    let max = f32::from(handle.max_offset().y);
+    if max <= 0.0 {
+        return None;
+    }
+    let viewport = f32::from(handle.bounds().size.height);
+    let track = (viewport - 8.0).max(1.0);
+    let content = viewport + max;
+    let thumb = (track * viewport / content).clamp(28.0, track);
+    let offset = (-f32::from(handle.offset().y)).clamp(0.0, max);
+    let top = (track - thumb) * (offset / max);
+    Some((track, thumb, top, max))
+}
+
+fn hidden_toggle(theme: &Theme, on: bool, cx: &mut Context<'_, App>) -> impl IntoElement {
+    div()
+        .id("files-hidden-toggle")
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .cursor_pointer()
+        .child(
+            div()
+                .size(px(16.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(if on {
+                    theme.accent.into()
+                } else {
+                    theme.border
+                })
+                .bg(if on {
+                    theme.accent.into()
+                } else {
+                    gpui::transparent_black()
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(on, |d| {
+                    d.child(icon(IconName::Check, 10.0, theme.bg_primary))
+                }),
+        )
+        .child(
+            div()
+                .text_size(px(theme.text_xs))
+                .text_color(theme.text_secondary)
+                .child("Hidden"),
+        )
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.show_hidden_files = !this.show_hidden_files;
+            cx.notify();
+        }))
+}
+
+fn is_image_name(name: &str) -> bool {
+    mime_guess::from_path(name)
+        .first_or_octet_stream()
+        .type_()
+        .as_str()
+        == "image"
+}
+
+fn gpui_image_format(format: image::ImageFormat) -> Option<ImageFormat> {
+    use image::ImageFormat as Source;
+    Some(match format {
+        Source::Png => ImageFormat::Png,
+        Source::Jpeg => ImageFormat::Jpeg,
+        Source::WebP => ImageFormat::Webp,
+        Source::Gif => ImageFormat::Gif,
+        Source::Bmp => ImageFormat::Bmp,
+        Source::Tiff => ImageFormat::Tiff,
+        Source::Ico => ImageFormat::Ico,
+        _ => return None,
+    })
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Images, video, audio, PDFs, archives, office documents and anything else
+/// that is not text are handed to the platform's default application. Text
+/// files keep the in-app preview.
+fn opens_externally(name: &str) -> bool {
+    let mime = mime_guess::from_path(name).first_or_octet_stream();
+    let essence = mime.essence_str();
+    !(essence.starts_with("text/") || essence.contains("json") || essence.contains("xml"))
 }
 
 fn parent_path(path: &str) -> String {

@@ -648,8 +648,9 @@ pub struct SavedDeviceInfo {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PreviewData {
     pub filename: String,
+    pub remote_path: String,
     pub mime_type: String,
-    pub data: Vec<u8>,
+    pub data: std::sync::Arc<Vec<u8>>,
 }
 
 pub fn get_devices_store() -> &'static Arc<Mutex<HashMap<String, DeviceInfo>>> {

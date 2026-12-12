@@ -89,6 +89,100 @@ fn reset_clipboard() {
     }
 }
 
+/// Open a URL with the platform's default handler.
+pub fn open_url_with_default_app(url: &str, mime: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        // Prefer the default application registered for the media MIME type
+        // (e.g. mpv/VLC) instead of xdg-open, which would hand an http:// URL
+        // to the browser.
+        if let Ok(output) = Command::new("xdg-mime")
+            .args(["query", "default", mime])
+            .output()
+        {
+            let desktop = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !desktop.is_empty()
+                && Command::new("gtk-launch")
+                    .arg(&desktop)
+                    .arg(url)
+                    .spawn()
+                    .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        if Command::new("xdg-open").arg(url).spawn().is_ok() {
+            return Ok(());
+        }
+        Command::new("gio")
+            .arg("open")
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("failed to open {url}: {error}"))
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("failed to open {url}: {error}"))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .creation_flags(0x08000000)
+            .arg("/C")
+            .arg("start")
+            .arg("")
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("failed to open {url}: {error}"))
+    }
+}
+
+/// Open a local file with the platform's default application.
+pub fn open_path_with_default_app(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    {
+        if Command::new("xdg-open").arg(path).spawn().is_ok() {
+            return Ok(());
+        }
+        Command::new("gio")
+            .arg("open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("failed to open {}: {error}", path.display()))
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("failed to open {}: {error}", path.display()))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("cmd")
+            .creation_flags(0x08000000)
+            .arg("/C")
+            .arg("start")
+            .arg("")
+            .arg(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("failed to open {}: {error}", path.display()))
+    }
+}
+
 pub fn get_system_clipboard() -> String {
     with_clipboard(|clipboard| clipboard.get_text().unwrap_or_default()).unwrap_or_default()
 }

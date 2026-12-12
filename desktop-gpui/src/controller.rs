@@ -223,6 +223,12 @@ pub enum AppAction {
         remote_path: String,
         filename: String,
     },
+    OpenRemoteFile {
+        ip: String,
+        port: u16,
+        remote_path: String,
+        filename: String,
+    },
     GetThumbnail {
         ip: String,
         port: u16,
@@ -2178,7 +2184,12 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                             );
 
                             match c
-                                .fs_download_file(ip_addr, port, remote_path, local_path.clone())
+                                .fs_download_file(
+                                    ip_addr,
+                                    port,
+                                    remote_path.clone(),
+                                    local_path.clone(),
+                                )
                                 .await
                             {
                                 Ok(_) => {
@@ -2316,7 +2327,12 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                             add_notification("Preview", &format!("Loading {}...", filename), "");
 
                             match c
-                                .fs_download_file(ip_addr, port, remote_path, local_path.clone())
+                                .fs_download_file(
+                                    ip_addr,
+                                    port,
+                                    remote_path.clone(),
+                                    local_path.clone(),
+                                )
                                 .await
                             {
                                 Ok(bytes) => {
@@ -2348,8 +2364,9 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
 
                                         *get_preview_data().lock_or_recover() = Some(PreviewData {
                                             filename,
+                                            remote_path,
                                             mime_type: mime,
-                                            data,
+                                            data: std::sync::Arc::new(data),
                                         });
                                         *crate::state::get_preview_update().lock_or_recover() =
                                             std::time::Instant::now();
@@ -2364,6 +2381,50 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                                 }
                             }
                         }
+                    });
+                }
+            }
+            AppAction::OpenRemoteFile {
+                ip,
+                port,
+                remote_path,
+                filename,
+            } => {
+                if let Some(c) = &client {
+                    let c = c.clone();
+                    tokio::spawn(async move {
+                        let Ok(ip_addr) = ip.parse::<std::net::IpAddr>() else {
+                            return;
+                        };
+
+                        // Video/audio: expose a localhost range proxy so the
+                        // external player can start immediately and seek while
+                        // the file is still being fetched.
+                        let mime = mime_guess::from_path(&filename).first_or_octet_stream();
+                        let streamable = matches!(mime.type_().as_str(), "video" | "audio");
+                        if streamable
+                            && let Ok(metadata) =
+                                c.fs_get_metadata(ip_addr, port, remote_path.clone()).await
+                            && metadata.size > 0
+                            && let Some(url) = crate::stream_server::publish(
+                                c.clone(),
+                                ip_addr,
+                                port,
+                                remote_path.clone(),
+                                filename.clone(),
+                                metadata.size,
+                            )
+                        {
+                            add_notification("Opening", &format!("Streaming {}...", filename), "");
+                            if let Err(error) =
+                                crate::utils::open_url_with_default_app(&url, mime.essence_str())
+                            {
+                                add_notification("Open Failed", &error, "");
+                            }
+                            return;
+                        }
+
+                        download_and_open(c, ip_addr, port, remote_path, filename).await;
                     });
                 }
             }
@@ -3227,5 +3288,44 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
 
     if let Some(handle) = clipboard_monitor {
         handle.abort();
+    }
+}
+
+async fn download_and_open(
+    c: Arc<ConnectedClient>,
+    ip_addr: std::net::IpAddr,
+    port: u16,
+    remote_path: String,
+    filename: String,
+) {
+    let dir = dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("connected")
+        .join("opened");
+    if tokio::fs::create_dir_all(&dir).await.is_err() {
+        add_notification("Open Failed", "Could not create the cache folder", "");
+        return;
+    }
+    let safe_name = std::path::Path::new(&filename)
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "file".to_string());
+    let local_path = dir.join(format!("{}-{}", uuid::Uuid::new_v4(), safe_name));
+
+    add_notification("Opening", &format!("Downloading {}...", filename), "");
+    match c
+        .fs_download_file(ip_addr, port, remote_path, local_path.clone())
+        .await
+    {
+        Ok(_) => {
+            if let Err(error) = crate::utils::open_path_with_default_app(&local_path) {
+                add_notification("Open Failed", &error, "");
+            }
+        }
+        Err(error) => {
+            let _ = tokio::fs::remove_file(&local_path).await;
+            add_notification("Open Failed", &error.to_string(), "");
+        }
     }
 }

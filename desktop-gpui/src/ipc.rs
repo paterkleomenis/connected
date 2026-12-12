@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static WAKEUP_REQUESTED: AtomicBool = AtomicBool::new(false);
+static HIDE_REQUESTED: AtomicBool = AtomicBool::new(false);
+static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
 static WAKEUP_LISTENER_STARTED: AtomicBool = AtomicBool::new(false);
 static LAST_WAKEUP_MARKER: AtomicU64 = AtomicU64::new(0);
 
@@ -49,9 +51,38 @@ pub fn initialize_wakeup_state() {
 }
 
 pub fn request_wakeup() {
+    HIDE_REQUESTED.store(false, Ordering::Release);
+    WINDOW_VISIBLE.store(true, Ordering::Release);
     WAKEUP_REQUESTED.store(true, Ordering::Release);
     let marker = write_wakeup_marker();
     LAST_WAKEUP_MARKER.store(marker, Ordering::Release);
+}
+
+/// Ask the UI thread to minimize the window (tray "Hide").
+pub fn request_hide() {
+    WAKEUP_REQUESTED.store(false, Ordering::Release);
+    HIDE_REQUESTED.store(true, Ordering::Release);
+}
+
+/// Returns true once when the app should hide its window.
+pub fn take_hide_request() -> bool {
+    HIDE_REQUESTED.swap(false, Ordering::AcqRel)
+}
+
+pub fn set_window_visible(visible: bool) {
+    WINDOW_VISIBLE.store(visible, Ordering::Release);
+}
+
+pub fn window_is_visible() -> bool {
+    WINDOW_VISIBLE.load(Ordering::Acquire)
+}
+
+pub fn toggle_window() {
+    if window_is_visible() {
+        request_hide();
+    } else {
+        request_wakeup();
+    }
 }
 
 /// Returns true once when the app should reveal its window.

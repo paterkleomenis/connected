@@ -22,7 +22,8 @@ Feature set:
 - **Clipboard**: sync toggle, send the system clipboard or custom text,
   received content with "copy to system clipboard".
 - **Files**: remote directory browser, breadcrumb path, up/refresh, client-side
-  filter, per-file download, image/text preview.
+  filter, per-file download, and a preview modal with image zoom, previous/next
+  navigation, save-to-downloads, and open-in-default-app.
 - **Media**: now playing, play/pause/next/previous, volume, MPRIS bridge on
   Linux.
 - **Phone**: conversations + message thread + compose, contacts, call history,
@@ -30,6 +31,8 @@ Feature set:
 - **Settings**: theme, device rename, clipboard/media/remote-input/remote-
   commands toggles, phone auto-sync, notifications, tray, autostart, download
   and shared folders, update check/install.
+- Linux tray with Open/Hide, per-device Send Files/Send Clipboard, volume/mute,
+  refresh, and remote shutdown/restart/sign-out for desktop peers.
 - Single-instance wakeup, hidden autostart launch, close-to-tray when a tray
   is available, system notifications and in-app toasts.
 

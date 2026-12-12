@@ -92,6 +92,15 @@ pub struct App {
     pub(crate) file_search_input: Entity<TextInput>,
     pub(crate) send_dialog_paths: Vec<String>,
     pub(crate) send_dialog_folder: bool,
+    pub(crate) preview_zoom: f32,
+    pub(crate) preview_image: Option<(std::time::Instant, std::sync::Arc<gpui::Image>)>,
+    pub(crate) show_hidden_files: bool,
+    pub(crate) thumbnail_cache: std::collections::HashMap<String, std::sync::Arc<gpui::Image>>,
+    pub(crate) thumbnail_requested: std::collections::HashMap<String, std::time::Instant>,
+    pub(crate) thumbnail_failed: std::collections::HashSet<String>,
+    pub(crate) thumbnail_path: String,
+    pub(crate) files_scroll: gpui::ScrollHandle,
+    pub(crate) files_scroll_hovered: bool,
     #[cfg(target_os = "linux")]
     pub(crate) tray: Option<crate::tray::TrayHandle>,
     last_devices_hash: u64,
@@ -108,6 +117,26 @@ impl App {
 
         let devices = snapshot_devices();
         let last_devices_hash = devices_hash(&devices);
+
+        // Developer smoke-test hook: open a local file in the preview modal.
+        if let Ok(path) = std::env::var("CONNECTED_GPUI_PREVIEW")
+            && let Ok(data) = std::fs::read(&path)
+        {
+            let filename = std::path::Path::new(&path)
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| "preview".to_string());
+            let mime_type = mime_guess::from_path(&path)
+                .first_or_octet_stream()
+                .to_string();
+            *state::get_preview_data().lock_or_recover() = Some(state::PreviewData {
+                filename,
+                remote_path: path,
+                mime_type,
+                data: std::sync::Arc::new(data),
+            });
+            *state::get_preview_update().lock_or_recover() = std::time::Instant::now();
+        }
 
         // Developer smoke-test hook: render a specific screen on launch.
         let start_view = match std::env::var("CONNECTED_GPUI_VIEW").as_deref() {
@@ -204,6 +233,15 @@ impl App {
             file_search_input,
             send_dialog_paths: Vec::new(),
             send_dialog_folder: false,
+            preview_zoom: 1.0,
+            preview_image: None,
+            show_hidden_files: false,
+            thumbnail_cache: std::collections::HashMap::new(),
+            thumbnail_requested: std::collections::HashMap::new(),
+            thumbnail_failed: std::collections::HashSet::new(),
+            thumbnail_path: String::new(),
+            files_scroll: gpui::ScrollHandle::new(),
+            files_scroll_hovered: false,
             #[cfg(target_os = "linux")]
             tray,
             last_devices_hash,
@@ -224,6 +262,22 @@ impl App {
 
         window.on_window_should_close(cx, |window, _| crate::tray::close_window(window));
 
+        // Developer smoke-test hook: exercise close-to-tray on launch (once).
+        static AUTO_CLOSE_DONE: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if std::env::var("CONNECTED_GPUI_AUTOCLOSE").is_ok()
+            && !AUTO_CLOSE_DONE.swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            let task = cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                this.update_in(cx, |_this, window, _cx| {
+                    crate::tray::close_window(window);
+                })
+                .ok();
+            });
+            app._tasks.push(task);
+        }
+
         app._poll_task = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -242,8 +296,14 @@ impl App {
     }
 
     fn poll_state(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if ipc::take_wakeup_request() {
+        let wakeup = ipc::take_wakeup_request();
+        let hide = ipc::take_hide_request();
+        if wakeup {
+            ipc::set_window_visible(true);
             window.activate_window();
+        } else if hide {
+            ipc::set_window_visible(false);
+            window.minimize_window();
         }
 
         let devices = snapshot_devices();
@@ -259,6 +319,7 @@ impl App {
                     self.view = View::Devices;
                 }
             }
+            self.refresh_tray();
             cx.notify();
         }
 
@@ -359,6 +420,33 @@ impl App {
             state::set_device_name_setting(name.clone());
             state::send_action(AppAction::RenameDevice { new_name: name });
         }
+        cx.notify();
+    }
+
+    pub(crate) fn open_preview(
+        &mut self,
+        ip: String,
+        port: u16,
+        remote_path: String,
+        filename: String,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.preview_zoom = 1.0;
+        self.preview_image = None;
+        state::send_action(AppAction::PreviewFile {
+            ip,
+            port,
+            remote_path,
+            filename,
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn close_preview(&mut self, cx: &mut Context<'_, Self>) {
+        state::send_action(AppAction::ClosePreview);
+        *state::get_preview_data().lock_or_recover() = None;
+        self.preview_zoom = 1.0;
+        self.preview_image = None;
         cx.notify();
     }
 
