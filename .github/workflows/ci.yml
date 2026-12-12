@@ -263,7 +263,7 @@ jobs:
         run: cargo test --verbose
 
       - name: Rename binary
-        run: mv target/debug/connected-desktop target/debug/connected-desktop-linux-${{ matrix.arch }}
+        run: mv target/debug/connected-desktop-gpui target/debug/connected-desktop-linux-${{ matrix.arch }}
 
       - name: Upload Linux Build
         uses: actions/upload-artifact@v7
@@ -448,9 +448,9 @@ jobs:
         shell: pwsh
         run: |
           if ("${{ matrix.target }}" -eq "x86_64-pc-windows-msvc") {
-            cargo build --verbose
+            cargo build -p connected-desktop --verbose
           } else {
-            cargo build --target ${{ matrix.target }} --verbose
+            cargo build -p connected-desktop --target ${{ matrix.target }} --verbose
           }
 
       - name: Run tests

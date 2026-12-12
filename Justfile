@@ -101,7 +101,7 @@ ci-windows:
 
 [doc("Build Windows MSIX locally (PowerShell)")]
 build-windows-msix ARCH="x64" PROFILE="release":
-    cargo build --{{PROFILE}} --target {{ARCH}}-pc-windows-msvc
+    cargo build -p connected-desktop --{{PROFILE}} --target {{ARCH}}-pc-windows-msvc
     just clean-webview-locales PROFILE={{PROFILE}}
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -Arch {{ARCH}} -Profile {{PROFILE}}
 
@@ -208,6 +208,10 @@ check-gpui:
 [doc("Build the GPUI desktop alpha")]
 build-gpui:
     cargo build -p connected-desktop-gpui
+
+[doc("Build the shipping Dioxus fallback")]
+build-dioxus:
+    cargo build -p connected-desktop
 
 [doc("Test the GPUI desktop alpha")]
 test-gpui:

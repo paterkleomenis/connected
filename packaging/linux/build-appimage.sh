@@ -74,9 +74,9 @@ mkdir -p "$APPDIR/usr/share/applications"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/512x512/apps"
 
 echo "Building release binary..."
-cargo build $CARGO_PROFILE --target "$RUST_TARGET" --verbose -p connected-desktop
+cargo build $CARGO_PROFILE --target "$RUST_TARGET" --verbose -p connected-desktop-gpui
 
-cp "$PROJECT_ROOT/target/$RUST_TARGET/$BUILD_TYPE/connected-desktop" "$APPDIR/usr/bin/connected-desktop"
+cp "$PROJECT_ROOT/target/$RUST_TARGET/$BUILD_TYPE/connected-desktop-gpui" "$APPDIR/usr/bin/connected-desktop"
 chmod +x "$APPDIR/usr/bin/connected-desktop"
 
 cp "$PROJECT_ROOT/packaging/connected-desktop.desktop" "$APPDIR/usr/share/applications/connected-desktop.desktop"

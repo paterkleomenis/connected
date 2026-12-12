@@ -71,9 +71,9 @@ fi
 echo "Building Connected RPM $BUILD_TYPE (version: $VERSION, arch: $ARCH)"
 
 echo "Building release binary..."
-cargo build $CARGO_PROFILE --target "$RUST_TARGET" --verbose -p connected-desktop
+cargo build $CARGO_PROFILE --target "$RUST_TARGET" --verbose -p connected-desktop-gpui
 
-BINARY="$PROJECT_ROOT/target/$RUST_TARGET/$BUILD_TYPE/connected-desktop"
+BINARY="$PROJECT_ROOT/target/$RUST_TARGET/$BUILD_TYPE/connected-desktop-gpui"
 
 if [[ ! -f "$BINARY" ]]; then
     echo "Error: binary not found at $BINARY" >&2

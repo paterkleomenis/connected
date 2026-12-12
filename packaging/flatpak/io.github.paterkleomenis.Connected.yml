@@ -33,8 +33,8 @@ modules:
   - name: connected
     buildsystem: simple
     build-commands:
-      - cargo build --release --offline --locked -p connected-desktop
-      - install -Dm755 target/release/connected-desktop /app/bin/connected-desktop
+      - cargo build --release --offline --locked -p connected-desktop-gpui
+      - install -Dm755 target/release/connected-desktop-gpui /app/bin/connected-desktop
       - install -Dm644 packaging/flatpak/io.github.paterkleomenis.Connected.desktop /app/share/applications/io.github.paterkleomenis.Connected.desktop
       - install -Dm644 packaging/flatpak/io.github.paterkleomenis.Connected.metainfo.xml /app/share/metainfo/io.github.paterkleomenis.Connected.metainfo.xml
       - install -Dm644 packaging/flatpak/io.github.paterkleomenis.Connected.png /app/share/icons/hicolor/512x512/apps/io.github.paterkleomenis.Connected.png

@@ -1,8 +1,9 @@
 # Connected Desktop — GPUI alpha
 
-A native GPUI front-end for Connected, replacing the Dioxus WebView UI. The
-Dioxus app in `../desktop` remains the shipping build until this port is
-declared stable.
+A native GPUI front-end for Connected, replacing the Dioxus WebView UI.
+Linux release builds (AppImage, Flatpak, RPM, AUR and the Linux binary) now
+package this app. Windows and macOS still package the Dioxus app until their
+GPUI trays and runtime behavior are verified.
 
 ## Status
 
@@ -44,9 +45,10 @@ Known gaps (tracked for the beta):
 
 - Linux tray is implemented with `ksni`; Windows/macOS trays are not yet.
 - The Windows firewall elevation helper from the Dioxus app is not ported.
-- Release packaging, updater assets, and CI still build the Dioxus app. The
-  GPUI binary is not yet the default release artifact.
-- Windows/macOS builds and runtime behavior have not been verified.
+- Windows/macOS builds and runtime behavior have not been verified, so those
+  release jobs still package the Dioxus app.
+- Linux packaging scripts now build the GPUI binary; AppImage/Flatpak/RPM need
+  a real CI/release run before the switch is declared complete.
 - External drag-and-drop into the send dialog is not wired yet.
 - GPUI is pre-1.0. The dependency is pinned to `=0.3.0`.
 
