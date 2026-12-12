@@ -67,8 +67,18 @@ fn set_menus(cx: &mut gpui::App) {
 fn main() {
     // The alpha uses its own lock/socket namespace so it can be launched
     // alongside the shipping Dioxus build during the transition.
-    let instance_name = std::env::var("CONNECTED_GPUI_INSTANCE")
-        .unwrap_or_else(|_| "connected-desktop-gpui-alpha".to_string());
+    let instance_name = std::env::var("CONNECTED_GPUI_INSTANCE").unwrap_or_else(|_| {
+        if cfg!(target_os = "macos") {
+            let mut path = dirs::data_local_dir()
+                .unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
+            path.push("connected-gpui-alpha");
+            let _ = std::fs::create_dir_all(&path);
+            path.push("connected-desktop-gpui-alpha.lock");
+            path.to_string_lossy().into_owned()
+        } else {
+            "connected-desktop-gpui-alpha".to_string()
+        }
+    });
 
     let _instance = single_instance::SingleInstance::new(&instance_name).ok();
     if let Some(instance) = &_instance
