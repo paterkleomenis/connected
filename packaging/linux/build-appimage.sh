@@ -3,7 +3,7 @@
 #
 # Prerequisites:
 # - Rust toolchain with the target architecture available
-# - linuxdeploy, linuxdeploy-plugin-gtk, appimagetool
+# - linuxdeploy, appimagetool
 #   (all downloaded automatically if missing)
 #
 # This script creates:
@@ -85,7 +85,6 @@ cp "$PROJECT_ROOT/packaging/flatpak/io.github.paterkleomenis.Connected.png" \
    "$APPDIR/usr/share/icons/hicolor/512x512/apps/connected-desktop.png"
 
 LINUXDEPLOY_URL="https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${ARCH}.AppImage"
-LINUXDEPLOY_GTK_URL="https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh"
 APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
 
 TOOLS_DIR="$PROJECT_ROOT/target/appimage-tools"
@@ -98,15 +97,6 @@ if [[ ! -f "$LINUXDEPLOY" ]]; then
 fi
 chmod +x "$LINUXDEPLOY"
 
-# The plugin must be named `linuxdeploy-plugin-gtk*` and live next to the
-# linuxdeploy AppImage so that linuxdeploy can discover it by name (--plugin gtk).
-GTK_PLUGIN="$TOOLS_DIR/linuxdeploy-plugin-gtk.sh"
-if [[ ! -f "$GTK_PLUGIN" ]]; then
-    echo "Downloading linuxdeploy-plugin-gtk..."
-    curl -fSL "$LINUXDEPLOY_GTK_URL" -o "$GTK_PLUGIN"
-fi
-chmod +x "$GTK_PLUGIN"
-
 APPIMAGETOOL="$TOOLS_DIR/appimagetool-${ARCH}.AppImage"
 if [[ ! -f "$APPIMAGETOOL" ]]; then
     echo "Downloading appimagetool..."
@@ -114,10 +104,10 @@ if [[ ! -f "$APPIMAGETOOL" ]]; then
 fi
 chmod +x "$APPIMAGETOOL"
 
-# Build the AppDir (bundles the binary, icons, .desktop, and all GTK/GDK
-# dependencies via the gtk plugin). We do NOT pass --output appimage here:
-# we'll package the AppDir into an AppImage ourselves with appimagetool so
-# that we can capture a clean error if packaging fails.
+# Build the AppDir (bundles the binary, icons, .desktop and its linked
+# dependencies). We do NOT pass --output appimage here: we'll package the
+# AppDir into an AppImage ourselves with appimagetool so that we can capture
+# a clean error if packaging fails.
 APPIMAGETOOL_LOG="$PROJECT_ROOT/target/appimagetool.log"
 
 echo "Bundling dependencies into AppDir..."
@@ -137,32 +127,11 @@ if ! "$LINUXDEPLOY" \
     --appdir "$APPDIR" \
     --desktop-file "$APPDIR/usr/share/applications/connected-desktop.desktop" \
     --icon-file "$APPDIR/usr/share/icons/hicolor/512x512/apps/connected-desktop.png" \
-    --plugin gtk \
     2>&1 | tee "$APPIMAGETOOL_LOG"; then
     echo "Error: linuxdeploy failed to build the AppDir" >&2
     echo "Log: $APPIMAGETOOL_LOG" >&2
     exit 1
 fi
-
-# Bundle WebKit2GTK
-
-WEBKIT_DIR="$(pkg-config --variable=libdir webkit2gtk-4.1)/webkit2gtk-4.1"
-
-if [[ ! -d "$WEBKIT_DIR" ]]; then
-    echo "Error: Could not find webkit2gtk-4.1. Install webkit2gtk-4.1 and re-run." >&2
-    exit 1
-fi
-
-WEBKIT_TARGET="$APPDIR/${WEBKIT_DIR#/usr/}"
-mkdir -p "$WEBKIT_TARGET/injected-bundle"
-cp "$WEBKIT_DIR"/WebKit*Process "$WEBKIT_TARGET/"
-cp "$WEBKIT_DIR"/injected-bundle/libwebkit2gtkinjectedbundle.so "$WEBKIT_TARGET/injected-bundle/"
-
-# Patch libwebkit and libjavascriptcore: "/usr" → "././" (same byte count).
-# This makes the hardcoded install paths relative to the AppImage mount point.
-for f in "$APPDIR/usr/lib"/lib{webkit2gtk,javascriptcoregtk}-4.1*.so*; do
-    [[ -f "$f" ]] && sed -i 's|/usr|././|g' "$f"
-done
 
 sed -i "/^exec .*AppRun\.wrapped/i export LD_LIBRARY_PATH=\"\$APPDIR/usr/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}\"\ncd \"\$this_dir\"" "$APPDIR/AppRun"
 

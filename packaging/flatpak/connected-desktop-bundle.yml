@@ -8,8 +8,6 @@ app-id: io.github.paterkleomenis.Connected
 runtime: org.gnome.Platform
 runtime-version: "51"
 sdk: org.gnome.Sdk
-sdk-extensions:
-  - org.freedesktop.Sdk.Extension.rust-stable
 command: connected-desktop
 
 finish-args:
@@ -28,11 +26,27 @@ finish-args:
   - --talk-name=org.freedesktop.Flatpak
 
 build-options:
-  append-path: /usr/lib/sdk/rust-stable/bin
+  append-path: /app/bin
   env:
     CARGO_HOME: /run/build/connected/cargo
 
 modules:
+  - name: rust
+    buildsystem: simple
+    build-commands:
+      - ./install.sh --prefix=/app --disable-ldconfig
+    sources:
+      - type: archive
+        url: https://static.rust-lang.org/dist/rust-1.100.0-x86_64-unknown-linux-gnu.tar.xz
+        sha256: 98ee6bec240e1cfe944f17e7092412dc5ef6e008484bb668c6936d35a7d15acd
+        strip-components: 1
+        only-arches: [x86_64]
+      - type: archive
+        url: https://static.rust-lang.org/dist/rust-1.100.0-aarch64-unknown-linux-gnu.tar.xz
+        sha256: a21f6a21818df07c1e2e7addb570af5444b3fa9dd61e3a207f4fb1c5a5e665c9
+        strip-components: 1
+        only-arches: [aarch64]
+
   - name: connected
     buildsystem: simple
     build-commands:
