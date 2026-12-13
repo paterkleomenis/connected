@@ -10,7 +10,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 static WAKEUP_REQUESTED: AtomicBool = AtomicBool::new(false);
 static HIDE_REQUESTED: AtomicBool = AtomicBool::new(false);
+static QUIT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
+static WINDOW_ALIVE: AtomicBool = AtomicBool::new(false);
 static WAKEUP_LISTENER_STARTED: AtomicBool = AtomicBool::new(false);
 static LAST_WAKEUP_MARKER: AtomicU64 = AtomicU64::new(0);
 
@@ -77,6 +79,26 @@ pub fn window_is_visible() -> bool {
     WINDOW_VISIBLE.load(Ordering::Acquire)
 }
 
+/// Record whether a window currently exists. A removed window means there is
+/// no renderer that could be mid-frame.
+pub fn set_window_alive(alive: bool) {
+    WINDOW_ALIVE.store(alive, Ordering::Release);
+}
+
+pub fn window_is_alive() -> bool {
+    WINDOW_ALIVE.load(Ordering::Acquire)
+}
+
+/// Ask the GPUI main thread to quit via its own event loop.
+pub fn request_quit() {
+    QUIT_REQUESTED.store(true, Ordering::Release);
+}
+
+/// Returns true once when the UI should quit the GPUI application.
+pub fn take_quit_request() -> bool {
+    QUIT_REQUESTED.swap(false, Ordering::AcqRel)
+}
+
 pub fn toggle_window() {
     if window_is_visible() {
         request_hide();
@@ -130,7 +152,7 @@ pub fn start_wakeup_listener() {
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-pub fn quit_application() -> ! {
+pub fn quit_application() {
     use std::sync::atomic::Ordering;
 
     crate::state::send_action(crate::controller::AppAction::Shutdown);
@@ -140,7 +162,16 @@ pub fn quit_application() -> ! {
     {
         std::thread::sleep(std::time::Duration::from_millis(25));
     }
-    std::process::exit(0);
+
+    // Tray callbacks can run on a non-UI thread. Calling `process::exit` there
+    // while GPUI is mid-frame has crashed NVIDIA's GL driver, so ask the UI
+    // thread to quit its own event loop. With no live window there is nothing
+    // to render and exiting directly is safe.
+    if window_is_alive() {
+        request_quit();
+    } else {
+        std::process::exit(0);
+    }
 }
 
 #[cfg(unix)]

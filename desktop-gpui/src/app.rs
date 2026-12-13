@@ -208,6 +208,7 @@ impl App {
         let sms_input = cx.new(|cx| TextInput::new("Message", cx));
         let file_search_input = cx.new(|cx| TextInput::new("Search files", cx));
 
+        ipc::set_window_alive(true);
         crate::tray::spawn();
 
         #[cfg(target_os = "linux")]
@@ -328,7 +329,17 @@ impl App {
     }
 
     fn poll_state(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if ipc::take_quit_request() {
+            cx.quit();
+            return;
+        }
+
         crate::tray::poll_events();
+        if ipc::take_quit_request() {
+            cx.quit();
+            return;
+        }
+
         let wakeup = ipc::take_wakeup_request();
         let hide = ipc::take_hide_request();
         if wakeup {

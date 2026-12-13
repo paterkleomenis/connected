@@ -303,10 +303,12 @@ mod imp {
                 refresh_global();
             }
             crate::ipc::set_window_visible(false);
+            crate::ipc::set_window_alive(false);
             window.remove_window();
             false
         } else {
-            crate::ipc::quit_application()
+            crate::ipc::quit_application();
+            false
         }
     }
 
@@ -399,10 +401,12 @@ mod desktop_imp {
     pub fn close_window(window: &mut Window) -> bool {
         if available() {
             crate::ipc::set_window_visible(false);
+            crate::ipc::set_window_alive(false);
             window.remove_window();
             false
         } else {
-            crate::ipc::quit_application()
+            crate::ipc::quit_application();
+            false
         }
     }
 
@@ -697,5 +701,6 @@ pub fn refresh_global() {}
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 pub fn close_window(_window: &mut gpui::Window) -> bool {
-    crate::ipc::quit_application()
+    crate::ipc::quit_application();
+    false
 }
