@@ -4095,7 +4095,7 @@ fn App() -> Element {
                             p { class: "settings-hint", "Let trusted phones use this computer's keyboard and pointer. On Wayland, your desktop asks for permission the first time and remembers your choice until you revoke it. Off by default." }
                         }
 
-                        if cfg!(target_os = "linux") || cfg!(target_os = "windows") {
+                        if cfg!(target_os = "linux") || cfg!(target_os = "windows") || cfg!(target_os = "macos") {
                             div {
                                 class: "info-card",
                                 h3 {
@@ -4122,7 +4122,16 @@ fn App() -> Element {
                                         }
                                     }
                                 }
-                                p { class: "settings-hint", "Show system notifications on this device." }
+                                p { class: "settings-hint", "Show notifications on this device." }
+                                if cfg!(target_os = "macos") {
+                                    p { class: "settings-hint", "System settings changes require an app restart." }
+                                    button {
+                                        class: "secondary-button",
+                                        style: "padding: 4px 8px; font-size: 0.8rem;",
+                                        onclick: move |_| open_macos_notification_settings(),
+                                        "Open System Settings"
+                                    }
+                                }
                             }
                         }
 
@@ -4227,19 +4236,17 @@ fn App() -> Element {
             }
 
             // Notifications (in-app)
-            if !cfg!(target_os = "linux") && !cfg!(target_os = "windows") {
-                div {
-                    class: "notifications-panel",
-                    for notification in notifications.read().iter().rev().take(3) {
+            div {
+                class: "notifications-panel",
+                for notification in notifications.read().iter().rev().take(3) {
+                    div {
+                        class: "notification",
+                        key: "{notification.id}",
+                        span { class: "notification-icon", "{notification.icon}" }
                         div {
-                            class: "notification",
-                            key: "{notification.id}",
-                            span { class: "notification-icon", "{notification.icon}" }
-                            div {
-                                class: "notification-content",
-                                span { class: "notification-title", "{notification.title}" }
-                                span { class: "notification-message", "{notification.message}" }
-                            }
+                            class: "notification-content",
+                            span { class: "notification-title", "{notification.title}" }
+                            span { class: "notification-message", "{notification.message}" }
                         }
                     }
                 }

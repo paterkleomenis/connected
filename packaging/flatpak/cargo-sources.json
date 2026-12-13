@@ -3557,6 +3557,19 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/futures-timer/futures-timer-3.0.4.crate",
+        "sha256": "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968",
+        "dest": "cargo/vendor/futures-timer-3.0.4"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968\", \"files\": {}}",
+        "dest": "cargo/vendor/futures-timer-3.0.4",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
         "url": "https://static.crates.io/crates/futures-util/futures-util-0.3.34.crate",
         "sha256": "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc",
         "dest": "cargo/vendor/futures-util-0.3.34"
@@ -5671,6 +5684,19 @@
         "type": "inline",
         "contents": "{\"package\": \"3742d444d053d3eef0787b08bebde4839dd4540195c8313d119dc4eccbc444a5\", \"files\": {}}",
         "dest": "cargo/vendor/mac-notification-sys-0.6.16",
+        "dest-filename": ".cargo-checksum.json"
+    },
+    {
+        "type": "archive",
+        "archive-type": "tar-gzip",
+        "url": "https://static.crates.io/crates/mac-usernotifications/mac-usernotifications-0.3.1.crate",
+        "sha256": "08adbb1b9e11709f9ce628dd7471208e5dd3ad35a245dbc81e59a36dce3f3780",
+        "dest": "cargo/vendor/mac-usernotifications-0.3.1"
+    },
+    {
+        "type": "inline",
+        "contents": "{\"package\": \"08adbb1b9e11709f9ce628dd7471208e5dd3ad35a245dbc81e59a36dce3f3780\", \"files\": {}}",
+        "dest": "cargo/vendor/mac-usernotifications-0.3.1",
         "dest-filename": ".cargo-checksum.json"
     },
     {

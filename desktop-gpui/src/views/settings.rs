@@ -13,6 +13,14 @@ use crate::controller::AppAction;
 use crate::state::{self, LockOrRecover};
 use crate::theme::{Theme, ThemeMode};
 
+fn system_notifications_supported() -> bool {
+    cfg!(any(
+        target_os = "linux",
+        target_os = "windows",
+        target_os = "macos"
+    ))
+}
+
 impl App {
     pub(crate) fn render_settings(
         &mut self,
@@ -524,27 +532,52 @@ impl App {
                             Some("Let trusted phones use this computer's keyboard and pointer. On Wayland, your desktop asks for permission the first time and remembers your choice until you revoke it. Off by default."),
                         )],
                     ))
-                    .when(cfg!(target_os = "linux") || cfg!(target_os = "windows"), |d| {
+                    .when(system_notifications_supported(), |d| {
+                        #[allow(unused_mut)]
+                        let mut notification_items = vec![setting_item(
+                            theme,
+                            setting_toggle(
+                                theme,
+                                "settings-notifications",
+                                "Enable",
+                                notifications,
+                                cx,
+                                |_this, _window, _cx| {
+                                    state::set_notifications_enabled_setting(
+                                        !state::get_notifications_enabled_setting(),
+                                    );
+                                },
+                            ),
+                            Some("Show notifications on this device."),
+                        )];
+                        #[cfg(target_os = "macos")]
+                        {
+                            notification_items.push(hint(
+                                theme,
+                                "System settings changes require an app restart.",
+                            ));
+                            notification_items.push(
+                                div()
+                                    .flex()
+                                    .child(
+                                        button(
+                                            theme,
+                                            "open-notification-settings",
+                                            "Open System Settings",
+                                            ButtonVariant::Secondary,
+                                        )
+                                        .on_click(cx.listener(|_this, _, _, _cx| {
+                                            state::open_macos_notification_settings();
+                                        })),
+                                    )
+                                    .into_any_element(),
+                            );
+                        }
                         d.child(info_card(
                             theme,
                             IconName::Bell,
                             "Notifications",
-                            vec![setting_item(
-                                theme,
-                                setting_toggle(
-                                    theme,
-                                    "settings-notifications",
-                                    "Enable",
-                                    notifications,
-                                    cx,
-                                    |_this, _window, _cx| {
-                                        state::set_notifications_enabled_setting(
-                                            !state::get_notifications_enabled_setting(),
-                                        );
-                                    },
-                                ),
-                                Some("Show system notifications on this device."),
-                            )],
+                            notification_items,
                         ))
                     })
                     .child(info_card(

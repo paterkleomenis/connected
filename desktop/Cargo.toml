@@ -24,7 +24,7 @@ base64 = "0.23"
 image = "0.25"
 uuid = { workspace = true }
 url = "2"
-notify-rust = "4.11"
+notify-rust = { version = "4.19", features = ["preview-macos-un"] }
 fs2 = "0.4"
 # Desktop input injection. X11 via x11rb; Windows via SendInput; macOS via
 # CGEvent. Wayland uses the portal/libei backend below instead.

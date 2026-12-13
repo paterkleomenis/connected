@@ -9,6 +9,10 @@
 //! and a restore token, so returning users are not prompted again. Revoking is
 //! still possible from the desktop privacy settings.
 
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+use crate::state::add_in_app_notification;
+#[cfg(target_os = "macos")]
+use crate::state::macos_system_notifications_ready;
 use crate::state::{get_notifications_enabled_setting, get_remote_input_enabled_setting};
 #[cfg(target_os = "linux")]
 use crate::state::{get_remote_input_restore_token, set_remote_input_restore_token};
@@ -207,11 +211,17 @@ fn notify(title: &str, body: &str) {
     if !get_notifications_enabled_setting() {
         return;
     }
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     {
         let title = title.to_string();
         let body = body.to_string();
         std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            {
+                if !macos_system_notifications_ready() {
+                    return;
+                }
+            }
             if let Err(error) = notify_rust::Notification::new()
                 .summary(&title)
                 .body(&body)
@@ -222,9 +232,9 @@ fn notify(title: &str, body: &str) {
             }
         });
     }
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
     {
-        let _ = (title, body);
+        add_in_app_notification(title, body, "");
     }
 }
 

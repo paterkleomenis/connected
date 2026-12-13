@@ -908,32 +908,44 @@ pub fn cleanup_old_transfer_requests() {
     requests.retain(|_, req| now.duration_since(req.timestamp) < timeout);
 }
 
-pub fn add_notification(title: &str, message: &str, icon: &'static str) {
-    if (cfg!(target_os = "linux") || cfg!(target_os = "windows"))
-        && !get_notifications_enabled_setting()
-    {
-        return;
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows"))]
-    {
-        if get_notifications_enabled_setting() {
-            let summary = title.to_string();
-            let body = format!("{} {}", icon, message);
-            std::thread::spawn(move || {
-                if let Err(e) = notify_rust::Notification::new()
-                    .summary(&summary)
-                    .body(&body)
-                    .urgency(notify_rust::Urgency::Critical)
-                    .timeout(notify_rust::Timeout::Never)
-                    .show()
-                {
-                    tracing::warn!("Failed to show system notification: {}", e);
-                }
-            });
+/// Whether macOS system notifications can be delivered.
+///
+/// macOS goes through `UNUserNotificationCenter`, which needs a bundled, signed
+/// app (a plain `cargo run` binary has no bundle). The answer is cached for the
+/// process, so enabling the permission in System Settings requires a relaunch.
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_system_notifications_ready() -> bool {
+    static READY: OnceLock<bool> = OnceLock::new();
+    *READY.get_or_init(|| match notify_rust::request_auth_blocking() {
+        Ok(true) => true,
+        Ok(false) => {
+            tracing::debug!("macOS notification permission was denied");
+            false
         }
-    }
+        Err(error) => {
+            tracing::warn!("macOS system notifications unavailable: {}", error);
+            false
+        }
+    })
+}
 
+/// Open macOS System Settings on Connected's Notifications page.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_macos_notification_settings() {
+    const PANE: &str = "x-apple.systempreferences:com.apple.preference.notifications";
+    const BUNDLE_ID: &str = "com.connected.app";
+    let url = format!("{PANE}?id={BUNDLE_ID}");
+    if let Err(error) = std::process::Command::new("open").arg(url).spawn() {
+        tracing::warn!("Failed to open macOS notification settings: {}", error);
+    }
+}
+
+/// Add a notification to the in-app toast stack.
+///
+/// This is the fallback whenever a system notification cannot be delivered:
+/// the backend failed, or the target has no desktop notification backend at
+/// all. Normally nothing is pushed when the system backend works.
+pub(crate) fn add_in_app_notification(title: &str, message: &str, icon: &'static str) {
     let mut counter = get_notification_counter().lock_or_recover();
     *counter += 1;
     let id = *counter;
@@ -957,9 +969,51 @@ pub fn add_notification(title: &str, message: &str, icon: &'static str) {
     notify_ui_state_changed();
 }
 
+pub fn add_notification(title: &str, message: &str, icon: &'static str) {
+    if !get_notifications_enabled_setting() {
+        return;
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    {
+        let summary = title.to_string();
+        let body = format!("{} {}", icon, message);
+        let (fallback_title, fallback_message) = (title.to_string(), message.to_string());
+        std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            {
+                if !macos_system_notifications_ready() {
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
+                    return;
+                }
+            }
+            if let Err(e) = notify_rust::Notification::new()
+                .summary(&summary)
+                .body(&body)
+                .urgency(notify_rust::Urgency::Critical)
+                .timeout(notify_rust::Timeout::Never)
+                .show()
+            {
+                tracing::warn!("Failed to show system notification: {}", e);
+                add_in_app_notification(&fallback_title, &fallback_message, icon);
+            }
+        });
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    add_in_app_notification(title, message, icon);
+}
+
 #[cfg(target_os = "linux")]
 fn open_file_with_system(path: &std::path::Path) {
     if let Err(e) = std::process::Command::new("xdg-open").arg(path).spawn() {
+        tracing::warn!("Failed to open received file {}: {}", path.display(), e);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn open_file_with_system(path: &std::path::Path) {
+    if let Err(e) = std::process::Command::new("open").arg(path).spawn() {
         tracing::warn!("Failed to open received file {}: {}", path.display(), e);
     }
 }
@@ -987,43 +1041,45 @@ pub fn add_open_file_notification(
     icon: &'static str,
     file_path: &std::path::Path,
 ) {
-    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
-    let _ = file_path;
-
-    if (cfg!(target_os = "linux") || cfg!(target_os = "windows"))
-        && !get_notifications_enabled_setting()
-    {
+    if !get_notifications_enabled_setting() {
         return;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        if get_notifications_enabled_setting() {
-            let summary = title.to_string();
-            let body = format!("{} {}", icon, message);
-            let path = file_path.to_path_buf();
-            std::thread::spawn(move || {
-                match notify_rust::Notification::new()
-                    .summary(&summary)
-                    .body(&body)
-                    .urgency(notify_rust::Urgency::Critical)
-                    .timeout(notify_rust::Timeout::Never)
-                    .action("default", "Open file")
-                    .show()
-                {
-                    Ok(handle) => {
-                        handle.wait_for_action(|action| {
-                            if action == "default" {
-                                open_file_with_system(&path);
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        tracing::warn!("Failed to show system notification: {}", e);
-                    }
+        let summary = title.to_string();
+        let body = format!("{} {}", icon, message);
+        let path = file_path.to_path_buf();
+        let (fallback_title, fallback_message) = (title.to_string(), message.to_string());
+        std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            {
+                if !macos_system_notifications_ready() {
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
+                    return;
                 }
-            });
-        }
+            }
+            match notify_rust::Notification::new()
+                .summary(&summary)
+                .body(&body)
+                .urgency(notify_rust::Urgency::Critical)
+                .timeout(notify_rust::Timeout::Never)
+                .action("default", "Open file")
+                .show()
+            {
+                Ok(handle) => {
+                    handle.wait_for_action(|action| {
+                        if action == "default" {
+                            open_file_with_system(&path);
+                        }
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to show system notification: {}", e);
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
+                }
+            }
+        });
     }
 
     #[cfg(target_os = "windows")]
@@ -1032,6 +1088,7 @@ pub fn add_open_file_notification(
             let summary = title.to_string();
             let body = format!("{} {}", icon, message);
             let path = file_path.to_path_buf();
+            let (fallback_title, fallback_message) = (title.to_string(), message.to_string());
             std::thread::spawn(move || {
                 use tauri_winrt_notification::Toast;
 
@@ -1051,6 +1108,7 @@ pub fn add_open_file_notification(
 
                 if let Err(e) = toast.show() {
                     tracing::warn!("Failed to show system notification: {}", e);
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
                 }
 
                 // Keep callback alive for user interaction with this toast.
@@ -1059,60 +1117,49 @@ pub fn add_open_file_notification(
         }
     }
 
-    let mut counter = get_notification_counter().lock_or_recover();
-    *counter += 1;
-    let id = *counter;
-    drop(counter);
-
-    let notification = Notification {
-        id,
-        title: title.to_string(),
-        message: message.to_string(),
-        icon,
-        timestamp: std::time::Instant::now(),
-    };
-
-    let mut notifications = get_notifications().lock_or_recover();
-    notifications.push(notification);
-    if notifications.len() > 5 {
-        notifications.remove(0);
-    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    add_in_app_notification(title, message, icon);
 }
 
 pub fn add_actionable_notification(title: &str, message: &str, icon: &'static str) {
-    if (cfg!(target_os = "linux") || cfg!(target_os = "windows"))
-        && !get_notifications_enabled_setting()
-    {
+    if !get_notifications_enabled_setting() {
         return;
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        if get_notifications_enabled_setting() {
-            let summary = title.to_string();
-            let body = format!("{} {}", icon, message);
-            std::thread::spawn(move || {
-                match notify_rust::Notification::new()
-                    .summary(&summary)
-                    .body(&body)
-                    .urgency(notify_rust::Urgency::Critical)
-                    .timeout(notify_rust::Timeout::Never)
-                    .action("default", "Open Connected")
-                    .show()
-                {
-                    Ok(handle) => {
-                        handle.wait_for_action(|action| {
-                            if action == "default" {
-                                crate::ipc::send_wakeup_signal();
-                            }
-                        });
-                    }
-                    Err(e) => {
-                        tracing::warn!("Failed to show system notification: {}", e);
-                    }
+        let summary = title.to_string();
+        let body = format!("{} {}", icon, message);
+        let (fallback_title, fallback_message) = (title.to_string(), message.to_string());
+        std::thread::spawn(move || {
+            #[cfg(target_os = "macos")]
+            {
+                if !macos_system_notifications_ready() {
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
+                    return;
                 }
-            });
-        }
+            }
+            match notify_rust::Notification::new()
+                .summary(&summary)
+                .body(&body)
+                .urgency(notify_rust::Urgency::Critical)
+                .timeout(notify_rust::Timeout::Never)
+                .action("default", "Open Connected")
+                .show()
+            {
+                Ok(handle) => {
+                    handle.wait_for_action(|action| {
+                        if action == "default" {
+                            crate::ipc::send_wakeup_signal();
+                        }
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!("Failed to show system notification: {}", e);
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
+                }
+            }
+        });
     }
 
     #[cfg(target_os = "windows")]
@@ -1120,6 +1167,7 @@ pub fn add_actionable_notification(title: &str, message: &str, icon: &'static st
         if get_notifications_enabled_setting() {
             let summary = title.to_string();
             let body = format!("{} {}", icon, message);
+            let (fallback_title, fallback_message) = (title.to_string(), message.to_string());
             std::thread::spawn(move || {
                 if let Err(e) = notify_rust::Notification::new()
                     .summary(&summary)
@@ -1129,6 +1177,7 @@ pub fn add_actionable_notification(title: &str, message: &str, icon: &'static st
                     .show()
                 {
                     tracing::warn!("Failed to show system notification: {}", e);
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
                 }
             });
         }
@@ -1138,27 +1187,8 @@ pub fn add_actionable_notification(title: &str, message: &str, icon: &'static st
         crate::ipc::send_wakeup_signal();
     }
 
-    let mut counter = get_notification_counter().lock_or_recover();
-    *counter += 1;
-    let id = *counter;
-    drop(counter);
-
-    let notification = Notification {
-        id,
-        title: title.to_string(),
-        message: message.to_string(),
-        icon,
-        timestamp: std::time::Instant::now(),
-    };
-
-    let mut notifications = get_notifications().lock_or_recover();
-    notifications.push(notification);
-    // Keep only last 5 notifications
-    if notifications.len() > 5 {
-        notifications.remove(0);
-    }
-    drop(notifications);
-    notify_ui_state_changed();
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    add_in_app_notification(title, message, icon);
 }
 
 pub fn get_current_remote_files() -> &'static Arc<Mutex<Option<Vec<FsEntry>>>> {

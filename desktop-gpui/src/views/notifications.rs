@@ -7,16 +7,7 @@ use crate::theme::Theme;
 
 impl App {
     pub(crate) fn render_notifications(&self, theme: &Theme) -> AnyElement {
-        // Dioxus only renders the in-app notification panel on macOS. On Linux
-        // and Windows notifications are delivered through the system service, so
-        // duplicate in-app toasts are not shown.
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = theme;
-            return div().into_any_element();
-        }
-
-        #[allow(unreachable_code)]
+        // Notifications (in-app)
         let now = std::time::Instant::now();
         let notifications: Vec<_> = state::get_notifications()
             .lock_or_recover()

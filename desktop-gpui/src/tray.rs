@@ -593,7 +593,7 @@ mod desktop_imp {
                 | connected_core::DeviceType::MacOS
         ) {
             items.push(Box::new(PredefinedMenuItem::separator()));
-            let remote = vec![
+            let remote = [
                 Box::new(MenuItem::with_id(
                     format!("shutdown:{id}"),
                     "Shutdown",
