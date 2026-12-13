@@ -148,12 +148,7 @@ jobs:
                 cargo clippy -p connected-core -p connected-ffi --target "$target" -- -D warnings
                 ;;
               *)
-                cargo clippy -p connected-core -p connected-desktop -p connected-ffi --target "$target" -- -D warnings
-                case "$target" in
-                  *linux*)
-                    cargo clippy -p connected-desktop-gpui --target "$target" -- -D warnings
-                    ;;
-                esac
+                cargo clippy -p connected-core -p connected-desktop-gpui -p connected-ffi --target "$target" -- -D warnings
                 ;;
             esac
             echo "::endgroup::"

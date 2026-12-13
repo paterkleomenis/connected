@@ -4,9 +4,6 @@
 
 Currently available for **Linux** (AppImage, AUR, Flatpak), **Mac**, **Windows**, **iOS** and **Android**.
 
-> [!NOTE]
-> Windows users: The desktop application requires the .NET Desktop Runtime.
-
 ![License](https://img.shields.io/badge/license-MIT%2FApache--2.0-blue?style=for-the-badge&logo=refinedgithub&logoColor=white)
 [![Rust](https://img.shields.io/badge/rust-edition%202024-orange?style=for-the-badge&logo=rust)](https://doc.rust-lang.org/edition-guide/rust-2024/)
 ![Platform](https://img.shields.io/badge/platform-Android%20%7C%20Linux%20%7C%20Mac%20%7C%20Windows%20%7C%20iOS-green?style=for-the-badge&logo=pkgsrc&logoColor=white)
@@ -18,7 +15,7 @@ Currently available for **Linux** (AppImage, AUR, Flatpak), **Mac**, **Windows**
 - **High Speed**: Powered by the QUIC protocol.
 - **Zero Config**: Auto-discovery via mDNS and WiFi Aware.
 - **Secure**: End-to-end encryption for all transfers.
-- **Modern UI**: Beautiful, responsive interfaces using Jetpack Compose (Android) and Tailwind CSS (Desktop).
+- **Modern UI**: Beautiful, responsive interfaces using Jetpack Compose (Android) and native GPUI (desktop).
 
 ## Why Connected?
 
@@ -170,7 +167,7 @@ open ios/Connected.xcodeproj
 Run the desktop application:
 
 ```bash
-cargo run -p connected-desktop
+cargo run -p connected-desktop-gpui
 ```
 
 ### Firewall: usually nothing to do
@@ -210,7 +207,7 @@ on Android) while the receiver's log shows no incoming connection at all.
 ### Project Structure
 
 - `core/`: Shared Rust logic (networking, discovery, encryption).
-- `desktop/`: Desktop application (Linux/Windows) (Rust + Tauri-like WebView/UI logic).
+- `desktop-gpui/`: Native desktop application for Linux, macOS and Windows (Rust + GPUI).
 - `android/`: Native Android application (Kotlin + Jetpack Compose).
 - `ios/`: Native iOS application (SwiftUI + UniFFI Swift bindings).
 - `ffi/`: UniFFI bindings to expose the Rust `core` to Kotlin and Swift.

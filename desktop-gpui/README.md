@@ -1,6 +1,6 @@
-# Connected Desktop — GPUI alpha
+# Connected Desktop
 
-A native GPUI front-end for Connected, replacing the Dioxus WebView UI.
+The native GPUI desktop application for Connected (Linux, macOS and Windows).
 Linux release builds (AppImage, Flatpak, RPM, AUR and the Linux binary), the
 Windows MSIX and the macOS app bundle/DMG all package this app.
 
@@ -10,9 +10,8 @@ Feature set:
 
 - GPUI window with a custom titlebar, rounded client-side decorations and the
   native backdrop (Mutter `ext-background-effect-v1` blur on Wayland).
-- Design tokens ported from `desktop/assets/styles.css` (dark / light /
-  system), with a working theme switcher.
-- All 51 SVG icons extracted from the Dioxus icon set into embedded assets.
+- Dark / light / system themes with a working switcher.
+- All 51 SVG icons embedded from the original icon set.
 - Real application runtime: QUIC transport, mDNS discovery, pairing, device
   store, settings, clipboard monitor, MPRIS and the controller loop.
 - **Devices**: discovery, online/offline/discovered states, pairing mode,
@@ -77,11 +76,8 @@ Requirements:
   workspace CI (`clang cmake libfontconfig-dev libwayland-dev
   libxkbcommon-x11-dev libx11-xcb-dev libvulkan1 ...`). macOS needs Xcode;
   Windows needs the MSVC toolchain and CMake.
-- The alpha has its own single-instance lock and IPC socket, so it can be
-  launched alongside the shipping Dioxus app for a side-by-side look. Both
-  share the device identity and data directory when run normally, so use one
-  at a time for real pairing/transfers. For an isolated demo (fresh identity,
-  no network contention) run it with separate XDG roots:
+- The app has its own single-instance lock and IPC socket. For an isolated
+  demo (fresh identity, no network contention) run it with separate XDG roots:
 
   ```bash
   XDG_DATA_HOME=/tmp/connected-gpui/data \
@@ -120,10 +116,10 @@ src/
     notifications.rs   transient in-app toasts
   state.rs             \
   controller.rs         |
-  fs_provider.rs        |  copied from desktop/src for the alpha. UI-agnostic;
-  utils.rs              |  once parity is reached these should move into a
-  autostart.rs          |  shared `connected-desktop-core` crate instead of
-  ipc.rs                |  being maintained twice.
+  fs_provider.rs        |  UI-agnostic runtime shared with the controller;
+  utils.rs              |  keep these modules in sync with the mobile
+  autostart.rs          |  bindings when the protocol or platform APIs change.
+  ipc.rs                |
   mpris_server.rs       |
   remote_*.rs           |
   windows_audio.rs      |

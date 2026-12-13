@@ -201,10 +201,6 @@ run-desktop-release:
 run-desktop-gpui:
     cargo run -p connected-desktop-gpui
 
-[doc("Run the legacy Dioxus desktop (fallback)")]
-run-desktop-dioxus:
-    cargo run -p connected-desktop
-
 [doc("Type-check the GPUI desktop application")]
 check-gpui:
     cargo check -p connected-desktop-gpui
@@ -212,10 +208,6 @@ check-gpui:
 [doc("Build the GPUI desktop application")]
 build-gpui:
     cargo build -p connected-desktop-gpui
-
-[doc("Build the legacy Dioxus desktop (fallback)")]
-build-dioxus:
-    cargo build -p connected-desktop
 
 [doc("Test the GPUI desktop application")]
 test-gpui:
