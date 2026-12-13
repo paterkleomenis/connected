@@ -134,93 +134,114 @@ fn main() {
     let launched_from_autostart = std::env::args().any(|arg| arg == autostart::AUTOSTART_ARG);
     let icon = app_icon();
 
-    application()
-        .with_assets(assets::Assets)
-        .with_quit_mode(QuitMode::Explicit)
-        .run(move |cx| {
-            theme::init(cx);
-            #[cfg(target_os = "macos")]
-            set_menus(cx);
-            cx.bind_keys([
-                KeyBinding::new("backspace", Backspace, Some("TextInput")),
-                KeyBinding::new("delete", Delete, Some("TextInput")),
-                KeyBinding::new("left", Left, Some("TextInput")),
-                KeyBinding::new("right", Right, Some("TextInput")),
-                KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
-                KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
-                KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
-                KeyBinding::new("cmd-v", Paste, Some("TextInput")),
-                KeyBinding::new("cmd-c", Copy, Some("TextInput")),
-                KeyBinding::new("cmd-x", Cut, Some("TextInput")),
-                KeyBinding::new("home", Home, Some("TextInput")),
-                KeyBinding::new("end", End, Some("TextInput")),
-                KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
-                KeyBinding::new("enter", Submit, Some("TextInput")),
-            ]);
+    build_application(&icon).run(move |cx| {
+        theme::init(cx);
+        #[cfg(target_os = "macos")]
+        set_menus(cx);
+        cx.bind_keys([
+            KeyBinding::new("backspace", Backspace, Some("TextInput")),
+            KeyBinding::new("delete", Delete, Some("TextInput")),
+            KeyBinding::new("left", Left, Some("TextInput")),
+            KeyBinding::new("right", Right, Some("TextInput")),
+            KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
+            KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
+            KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
+            KeyBinding::new("cmd-v", Paste, Some("TextInput")),
+            KeyBinding::new("cmd-c", Copy, Some("TextInput")),
+            KeyBinding::new("cmd-x", Cut, Some("TextInput")),
+            KeyBinding::new("home", Home, Some("TextInput")),
+            KeyBinding::new("end", End, Some("TextInput")),
+            KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
+            KeyBinding::new("enter", Submit, Some("TextInput")),
+        ]);
 
-            open_main_window(cx, &icon, !launched_from_autostart);
+        open_main_window(cx, &icon, !launched_from_autostart);
 
-            // App-level loop: it must outlive the window, since closing to the
-            // tray drops everything spawned from the window view.
-            let icon_for_task = icon.clone();
-            cx.spawn(async move |cx| {
-                let mut last_tray_visible = ipc::window_is_visible();
-                let mut last_tray_devices = app::devices_hash(&app::snapshot_devices());
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(250))
-                        .await;
+        // App-level loop: it must outlive the window, since closing to the
+        // tray drops everything spawned from the window view.
+        let icon_for_task = icon.clone();
+        cx.spawn(async move |cx| {
+            let mut last_tray_visible = ipc::window_is_visible();
+            let mut last_tray_devices = app::devices_hash(&app::snapshot_devices());
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(250))
+                    .await;
 
-                    // Tray events arrive on a global channel, so drain them here.
-                    crate::tray::poll_events();
+                // Tray events arrive on a global channel, so drain them here.
+                crate::tray::poll_events();
 
-                    if ipc::take_quit_request() {
-                        cx.update(|cx| cx.quit());
-                        return;
-                    }
-
-                    let wakeup = ipc::take_wakeup_request();
-                    let hide = ipc::take_hide_request();
-                    let windows = cx.update(|cx| cx.windows());
-
-                    if wakeup {
-                        if windows.is_empty() {
-                            cx.update(|cx| {
-                                open_main_window(cx, &icon_for_task, true);
-                            });
-                        } else {
-                            cx.update(|cx| cx.activate(true));
-                            for handle in &windows {
-                                let _ = cx.update_window(*handle, |_, window, _| {
-                                    window.activate_window();
-                                });
-                            }
-                        }
-                        ipc::set_window_visible(true);
-                    } else if hide {
-                        for handle in &windows {
-                            let _ = cx.update_window(*handle, |_, window, _| {
-                                window.minimize_window();
-                            });
-                        }
-                        ipc::set_window_visible(false);
-                    } else if windows.is_empty() {
-                        ipc::set_window_visible(false);
-                    }
-
-                    let visible = ipc::window_is_visible();
-                    let devices = app::devices_hash(&app::snapshot_devices());
-                    if visible != last_tray_visible || devices != last_tray_devices {
-                        last_tray_visible = visible;
-                        last_tray_devices = devices;
-                        crate::tray::refresh_global();
-                    }
+                if ipc::take_quit_request() {
+                    cx.update(|cx| cx.quit());
+                    return;
                 }
-            })
-            .detach();
 
-            cx.activate(true);
+                let wakeup = ipc::take_wakeup_request();
+                let hide = ipc::take_hide_request();
+                let windows = cx.update(|cx| cx.windows());
+
+                if wakeup {
+                    cx.update(|cx| reveal_main_window(cx, &icon_for_task));
+                } else if hide {
+                    for handle in &windows {
+                        let _ = cx.update_window(*handle, |_, window, _| {
+                            window.minimize_window();
+                        });
+                    }
+                    ipc::set_window_visible(false);
+                } else if windows.is_empty() {
+                    ipc::set_window_visible(false);
+                }
+
+                let visible = ipc::window_is_visible();
+                let devices = app::devices_hash(&app::snapshot_devices());
+                if visible != last_tray_visible || devices != last_tray_devices {
+                    last_tray_visible = visible;
+                    last_tray_devices = devices;
+                    crate::tray::refresh_global();
+                }
+            }
+        })
+        .detach();
+
+        cx.activate(true);
+    });
+}
+
+/// Build the GPUI application and wire up the Dock reopen handler on macOS.
+fn build_application(icon: &Option<Arc<image::RgbaImage>>) -> gpui::Application {
+    let app = application()
+        .with_assets(assets::Assets)
+        .with_quit_mode(QuitMode::Explicit);
+
+    #[cfg(target_os = "macos")]
+    {
+        let icon_for_reopen = icon.clone();
+        app.on_reopen(move |cx| {
+            tracing::info!("Dock reopen requested");
+            reveal_main_window(cx, &icon_for_reopen);
         });
+    }
+
+    app
+}
+
+/// Bring the main window to the front, recreating it if the close-to-tray path
+/// removed it.
+fn reveal_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>) {
+    let windows = cx.windows();
+    if windows.is_empty() {
+        open_main_window(cx, icon, true);
+        return;
+    }
+
+    cx.activate(true);
+    for handle in &windows {
+        let _ = cx.update_window(*handle, |_, window, _| {
+            window.activate_window();
+        });
+    }
+    ipc::set_window_visible(true);
 }
 
 fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>, show: bool) {
