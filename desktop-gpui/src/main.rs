@@ -189,7 +189,7 @@ fn main() {
                                 open_main_window(cx, &icon_for_task, true);
                             });
                         } else {
-                            let _ = cx.update(|cx| cx.activate(true));
+                            cx.update(|cx| cx.activate(true));
                             for handle in &windows {
                                 let _ = cx.update_window(*handle, |_, window, _| {
                                     window.activate_window();
@@ -250,7 +250,7 @@ fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>, sh
     if show {
         cx.spawn(async move |cx| match open.await {
             Ok(handle) => {
-                let _ = cx.update(|cx| cx.activate(true));
+                cx.update(|cx| cx.activate(true));
                 let _ = cx.update_window(gpui::AnyWindowHandle::from(handle), |_, window, _| {
                     window.activate_window();
                 });
