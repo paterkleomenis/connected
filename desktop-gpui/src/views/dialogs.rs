@@ -426,4 +426,81 @@ impl App {
         )
         .into_any_element()
     }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn render_firewall_prompt(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        if !crate::windows_firewall::prompt_pending() {
+            return div().into_any_element();
+        }
+
+        let card = Self::dialog_card(
+            theme,
+            "Allow Connected through Windows Firewall",
+            "Connected needs to add Windows Firewall rules so phones and other devices can \
+             find this PC and transfer files over your local network.",
+        )
+        .child(
+            div()
+                .text_size(px(theme.text_sm))
+                .text_color(theme.text_secondary)
+                .child(
+                    "Windows will ask for administrator permission (UAC); Connected itself \
+                     keeps running without administrator rights.",
+                ),
+        )
+        .child(
+            div()
+                .text_size(px(theme.text_sm))
+                .text_color(theme.text_tertiary)
+                .child("If you skip this, devices may not be able to connect."),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(
+                    button(theme, "firewall-decline", "Not now", ButtonVariant::Ghost).on_click(
+                        cx.listener(|_, _, _, cx| {
+                            crate::windows_firewall::decline_rules();
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    button(
+                        theme,
+                        "firewall-continue",
+                        "Continue",
+                        ButtonVariant::Primary,
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        crate::windows_firewall::install_rules();
+                        cx.notify();
+                    })),
+                ),
+        );
+
+        div()
+            .absolute()
+            .top(px(0.0))
+            .left(px(0.0))
+            .size_full()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::hsla(0.0, 0.0, 0.0, 0.6))
+            .child(
+                div()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(card),
+            )
+            .into_any_element()
+    }
 }

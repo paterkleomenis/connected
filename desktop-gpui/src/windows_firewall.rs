@@ -5,10 +5,40 @@
 
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ::windows_firewall::{Action, Direction, FirewallRule, Port, Protocol, get_rule};
 
 pub const INSTALL_ARG: &str = "--install-firewall-rules";
+
+/// Whether the UI should ask the user before triggering UAC.
+static PROMPT_PENDING: AtomicBool = AtomicBool::new(false);
+
+pub fn prompt_pending() -> bool {
+    PROMPT_PENDING.load(Ordering::Relaxed)
+}
+
+fn set_prompt_pending(pending: bool) {
+    PROMPT_PENDING.store(pending, Ordering::Relaxed);
+    crate::state::notify_ui_state_changed();
+}
+
+fn report_warning(exe_path: &str) {
+    let message = format!(
+        "Connected couldn't set up its Windows Firewall rules, so other devices may not be \
+         able to discover or connect to this PC. If you experience connectivity issues, \
+         allow \"{exe_path}\" through Windows Firewall for UDP traffic."
+    );
+    tracing::warn!("{message}");
+    crate::state::add_notification("Firewall Setup", &message, "");
+}
+
+fn report_current_warning() {
+    let exe = std::env::current_exe()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "Connected".to_string());
+    report_warning(&exe);
+}
 
 struct RuleDef {
     name: &'static str,
@@ -141,6 +171,7 @@ pub fn run_install_and_exit() -> ! {
     std::process::exit(code);
 }
 
+/// Check the rules once at startup.
 pub fn ensure_rules() {
     let exe_path = match std::env::current_exe() {
         Ok(path) => path,
@@ -153,17 +184,43 @@ pub fn ensure_rules() {
 
     if rules_ok(&exe) {
         tracing::debug!("Firewall rules already configured correctly");
+        set_prompt_pending(false);
         return;
     }
 
-    tracing::info!("Firewall rules are missing or incorrect — requesting elevation");
-    if request_elevation(&exe_path) && rules_ok(&exe) {
-        tracing::info!("Firewall rules installed successfully");
-    } else {
-        tracing::warn!(
-            "Could not install firewall rules (UAC declined or subprocess failed). \
-             If you experience connectivity issues, allow \"{}\" through Windows Firewall for UDP.",
-            exe
-        );
+    tracing::info!("Firewall rules are missing or incorrect — waiting for user approval");
+    set_prompt_pending(true);
+}
+
+pub fn decline_rules() {
+    report_current_warning();
+    set_prompt_pending(false);
+}
+
+/// Run the elevated install after user approval.
+pub fn install_rules() {
+    if !prompt_pending() {
+        return;
     }
+    set_prompt_pending(false);
+
+    std::thread::Builder::new()
+        .name("firewall-install".into())
+        .spawn(|| {
+            let exe_path = match std::env::current_exe() {
+                Ok(path) => path,
+                Err(error) => {
+                    tracing::warn!("Cannot determine exe path for firewall rules: {}", error);
+                    return;
+                }
+            };
+            let exe = exe_path.to_string_lossy();
+
+            if request_elevation(&exe_path) && rules_ok(&exe) {
+                tracing::info!("Firewall rules installed successfully");
+            } else {
+                report_warning(&exe);
+            }
+        })
+        .ok();
 }

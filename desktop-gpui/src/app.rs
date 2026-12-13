@@ -911,6 +911,11 @@ impl App {
             frame = frame.child(dialog_element);
         }
 
+        #[cfg(target_os = "windows")]
+        if crate::windows_firewall::prompt_pending() {
+            frame = frame.child(self.render_firewall_prompt(theme, cx));
+        }
+
         frame
     }
 }

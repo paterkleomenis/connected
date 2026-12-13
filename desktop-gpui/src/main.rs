@@ -106,8 +106,13 @@ fn main() {
         eprintln!("Failed to install rustls aws-lc-rs provider: {err:?}");
     }
 
+    // Firewall rule enumeration can take 1-3 seconds on Windows, so run it
+    // off the UI thread.
     #[cfg(target_os = "windows")]
-    windows_firewall::ensure_rules();
+    std::thread::Builder::new()
+        .name("firewall-setup".into())
+        .spawn(windows_firewall::ensure_rules)
+        .ok();
 
     ipc::initialize_wakeup_state();
     ipc::start_wakeup_listener();
