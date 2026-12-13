@@ -446,16 +446,14 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: |
-          if ("${{ matrix.target }}" -eq "x86_64-pc-windows-msvc") {
-            cargo build --verbose
-          } else {
-            cargo build --target ${{ matrix.target }} --verbose
-          }
+        # Always build into the target directory: the MSIX script runs a second
+        # cargo build with --target, so sharing the directory avoids compiling
+        # the whole GPUI dependency graph twice.
+        run: cargo build --target ${{ matrix.target }} --verbose
 
       - name: Run tests
         if: matrix.target == 'x86_64-pc-windows-msvc'
-        run: cargo test --verbose
+        run: cargo test --target ${{ matrix.target }} --verbose
 
       - name: Build Windows x64 MSIX
         if: matrix.target == 'x86_64-pc-windows-msvc'
