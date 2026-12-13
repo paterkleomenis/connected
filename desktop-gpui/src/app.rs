@@ -61,7 +61,6 @@ impl View {
 pub enum Dialog {
     None,
     RenameDevice,
-    SendFiles { device_id: String },
     SendClipboard { device_id: String },
 }
 
@@ -134,8 +133,6 @@ pub struct App {
     pub(crate) clipboard_area_input: Entity<TextInput>,
     pub(crate) sms_input: Entity<TextInput>,
     pub(crate) file_search_input: Entity<TextInput>,
-    pub(crate) send_dialog_paths: Vec<String>,
-    pub(crate) send_dialog_folder: bool,
     pub(crate) preview_zoom: f32,
     pub(crate) preview_image: Option<(std::time::Instant, std::sync::Arc<gpui::Image>)>,
     pub(crate) show_hidden_files: bool,
@@ -285,8 +282,6 @@ impl App {
             clipboard_area_input,
             sms_input,
             file_search_input,
-            send_dialog_paths: Vec::new(),
-            send_dialog_folder: false,
             preview_zoom: 1.0,
             preview_image: None,
             show_hidden_files: false,
@@ -522,20 +517,14 @@ impl App {
         cx.notify();
     }
 
-    pub(crate) fn open_send_files_dialog(
+    /// Pick files (or a folder) with the native dialog and send them straight
+    /// to the device. There is no intermediate confirmation dialog.
+    pub(crate) fn pick_and_send_files(
         &mut self,
         device_id: String,
         folder: bool,
         cx: &mut Context<'_, Self>,
     ) {
-        self.send_dialog_paths.clear();
-        self.send_dialog_folder = folder;
-        self.dialog = Dialog::SendFiles { device_id };
-        cx.notify();
-    }
-
-    pub(crate) fn browse_send_files(&mut self, folder: bool, cx: &mut Context<'_, Self>) {
-        self.send_dialog_folder = folder;
         let task = cx.spawn(async move |this, cx| {
             let paths: Vec<String> = if folder {
                 rfd::AsyncFileDialog::new()
@@ -561,22 +550,12 @@ impl App {
             }
 
             this.update(cx, |this, cx| {
-                this.send_dialog_paths = paths;
+                this.send_paths(&device_id, paths, cx);
                 cx.notify();
             })
             .ok();
         });
         self._tasks.push(task);
-    }
-
-    pub(crate) fn confirm_send_files(&mut self, device_id: String, cx: &mut Context<'_, Self>) {
-        let paths: Vec<String> = std::mem::take(&mut self.send_dialog_paths);
-        if paths.is_empty() {
-            return;
-        }
-        self.dialog = Dialog::None;
-        self.send_paths(&device_id, paths, cx);
-        cx.notify();
     }
 
     pub(crate) fn open_send_clipboard_dialog(
@@ -598,7 +577,6 @@ impl App {
 
     pub(crate) fn close_dialog(&mut self, cx: &mut Context<'_, Self>) {
         self.dialog = Dialog::None;
-        self.send_dialog_paths.clear();
         cx.notify();
     }
 

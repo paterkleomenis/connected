@@ -584,7 +584,7 @@ fn send_file_card(
                     d.child(
                         send_choice_button(theme, "choose-file", IconName::Upload, "Choose File")
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_send_files_dialog(id.clone(), false, cx);
+                                this.pick_and_send_files(id.clone(), false, cx);
                             })),
                     )
                 })
@@ -597,7 +597,7 @@ fn send_file_card(
                             "Choose Folder",
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.open_send_files_dialog(id.clone(), true, cx);
+                            this.pick_and_send_files(id.clone(), true, cx);
                         })),
                     )
                 }),

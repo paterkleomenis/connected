@@ -352,7 +352,7 @@ fn device_card(
                 action_icon_button(theme, format!("send-{}", device.id), IconName::Send, false)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.open_send_files_dialog(send_id.clone(), false, cx);
+                        this.pick_and_send_files(send_id.clone(), false, cx);
                     }))
                     .into_any_element(),
             );
@@ -396,7 +396,7 @@ fn device_card(
             action_button(theme, format!("send-{}", device.id), IconName::Send, "Send")
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    this.open_send_files_dialog(send_id.clone(), false, cx);
+                    this.pick_and_send_files(send_id.clone(), false, cx);
                 }))
                 .into_any_element(),
         );
