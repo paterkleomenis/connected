@@ -209,6 +209,7 @@ fn main() {
 }
 
 /// Build the GPUI application and wire up the Dock reopen handler on macOS.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn build_application(icon: &Option<Arc<image::RgbaImage>>) -> gpui::Application {
     let app = application()
         .with_assets(assets::Assets)
