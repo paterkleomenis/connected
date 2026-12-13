@@ -404,6 +404,8 @@ mod desktop_imp {
             crate::ipc::set_window_visible(false);
             crate::ipc::set_window_alive(false);
             window.remove_window();
+            // Update the menu label now instead of on the next loop tick.
+            refresh_global();
             false
         } else {
             crate::ipc::quit_application();

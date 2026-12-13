@@ -160,15 +160,24 @@ fn main() {
 
             open_main_window(cx, &icon, !launched_from_autostart);
 
-            // Keep the app alive with no windows (QuitMode::Explicit) and reopen
-            // the window when the tray asks for it.
+            // App-level loop: it must outlive the window, since closing to the
+            // tray drops everything spawned from the window view.
             let icon_for_task = icon.clone();
             cx.spawn(async move |cx| {
                 let mut last_tray_visible = ipc::window_is_visible();
+                let mut last_tray_devices = app::devices_hash(&app::snapshot_devices());
                 loop {
                     cx.background_executor()
                         .timer(Duration::from_millis(250))
                         .await;
+
+                    // Tray events arrive on a global channel, so drain them here.
+                    crate::tray::poll_events();
+
+                    if ipc::take_quit_request() {
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
 
                     let wakeup = ipc::take_wakeup_request();
                     let hide = ipc::take_hide_request();
@@ -176,29 +185,34 @@ fn main() {
 
                     if wakeup {
                         if windows.is_empty() {
-                            let icon = icon_for_task.clone();
-                            cx.update(|cx| open_main_window(cx, &icon, true));
+                            cx.update(|cx| {
+                                open_main_window(cx, &icon_for_task, true);
+                            });
                         } else {
-                            for handle in windows {
-                                let _ = cx.update_window(handle, |_, window, _| {
+                            let _ = cx.update(|cx| cx.activate(true));
+                            for handle in &windows {
+                                let _ = cx.update_window(*handle, |_, window, _| {
                                     window.activate_window();
                                 });
                             }
                         }
                         ipc::set_window_visible(true);
                     } else if hide {
-                        for handle in windows {
-                            let _ = cx.update_window(handle, |_, window, _| {
+                        for handle in &windows {
+                            let _ = cx.update_window(*handle, |_, window, _| {
                                 window.minimize_window();
                             });
                         }
                         ipc::set_window_visible(false);
-                    } else if cx.update(|cx| cx.windows().is_empty()) {
+                    } else if windows.is_empty() {
                         ipc::set_window_visible(false);
                     }
+
                     let visible = ipc::window_is_visible();
-                    if visible != last_tray_visible {
+                    let devices = app::devices_hash(&app::snapshot_devices());
+                    if visible != last_tray_visible || devices != last_tray_devices {
                         last_tray_visible = visible;
+                        last_tray_devices = devices;
                         crate::tray::refresh_global();
                     }
                 }
@@ -229,8 +243,24 @@ fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>, sh
         ..Default::default()
     };
 
-    cx.open_window(options, |window, cx| cx.new(|cx| app::App::new(window, cx)))
-        .detach_and_log_err(cx);
+    let open = cx.open_window(options, |window, cx| cx.new(|cx| app::App::new(window, cx)));
+
+    // Showing a window doesn't always focus it; `App::activate` is a no-op on
+    // Windows, so ask the window itself to come forward too.
+    if show {
+        cx.spawn(async move |cx| match open.await {
+            Ok(handle) => {
+                let _ = cx.update(|cx| cx.activate(true));
+                let _ = cx.update_window(gpui::AnyWindowHandle::from(handle), |_, window, _| {
+                    window.activate_window();
+                });
+            }
+            Err(error) => tracing::error!("failed to open main window: {error:?}"),
+        })
+        .detach();
+    } else {
+        open.detach_and_log_err(cx);
+    }
 }
 
 fn background_appearance() -> WindowBackgroundAppearance {

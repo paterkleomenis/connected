@@ -351,28 +351,9 @@ impl App {
         app
     }
 
-    fn poll_state(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if ipc::take_quit_request() {
-            cx.quit();
-            return;
-        }
-
-        crate::tray::poll_events();
-        if ipc::take_quit_request() {
-            cx.quit();
-            return;
-        }
-
-        let wakeup = ipc::take_wakeup_request();
-        let hide = ipc::take_hide_request();
-        if wakeup {
-            ipc::set_window_visible(true);
-            window.activate_window();
-        } else if hide {
-            ipc::set_window_visible(false);
-            window.minimize_window();
-        }
-
+    fn poll_state(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) {
+        // Global tray/IPC handling lives in `main` so it survives this window
+        // closing to the tray.
         let devices = snapshot_devices();
         let devices_hash = devices_hash(&devices);
         if devices_hash != self.last_devices_hash {
@@ -964,7 +945,7 @@ impl Render for App {
     }
 }
 
-fn snapshot_devices() -> Vec<DeviceInfo> {
+pub(crate) fn snapshot_devices() -> Vec<DeviceInfo> {
     let pending = state::get_pending_pairings().lock_or_recover().clone();
     let mut devices: Vec<DeviceInfo> = state::get_devices_store()
         .lock_or_recover()
@@ -996,7 +977,7 @@ fn snapshot_devices() -> Vec<DeviceInfo> {
     devices
 }
 
-fn devices_hash(devices: &[DeviceInfo]) -> u64 {
+pub(crate) fn devices_hash(devices: &[DeviceInfo]) -> u64 {
     let mut hasher = DefaultHasher::new();
     devices.len().hash(&mut hasher);
     for device in devices {
