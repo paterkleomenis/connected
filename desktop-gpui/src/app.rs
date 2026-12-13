@@ -221,7 +221,7 @@ impl App {
         let clipboard_input = cx.new(|cx| TextInput::new("Text to send", cx));
         let clipboard_area_input = cx.new(|cx| {
             TextInput::new("Enter text to send...", cx)
-                .with_fill_height()
+                .with_multiline()
                 .with_surface(crate::components::input::InputSurface::Tertiary)
         });
         let sms_input = cx.new(|cx| TextInput::new("Message", cx));
@@ -539,15 +539,27 @@ impl App {
         self._tasks.push(task);
     }
 
+    /// Reads clipboard text through GPUI's platform backend, falling back to
+    /// the long-lived `arboard` connection used by clipboard sync.
+    pub(crate) fn read_clipboard_text(cx: &mut Context<'_, Self>) -> Option<String> {
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .or_else(|| {
+                let text = crate::utils::get_system_clipboard();
+                (!text.is_empty()).then_some(text)
+            })
+    }
+
     pub(crate) fn open_send_clipboard_dialog(
         &mut self,
         device_id: String,
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        let current = crate::utils::get_system_clipboard();
-        self.clipboard_input
-            .update(cx, |input, cx| input.set_content(current, window, cx));
+        if let Some(current) = Self::read_clipboard_text(cx) {
+            self.clipboard_input
+                .update(cx, |input, cx| input.set_content(current, window, cx));
+        }
         self.clipboard_input
             .read(cx)
             .focus_handle(cx)

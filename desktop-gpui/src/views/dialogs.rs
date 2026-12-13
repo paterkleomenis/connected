@@ -140,7 +140,9 @@ impl App {
                         ButtonVariant::Secondary,
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
-                        let current = crate::utils::get_system_clipboard();
+                        let Some(current) = Self::read_clipboard_text(cx) else {
+                            return;
+                        };
                         this.clipboard_input
                             .update(cx, |input, cx| input.set_content(current, window, cx));
                         cx.notify();

@@ -105,7 +105,7 @@ src/
   components/
     controls.rs        buttons, toggle, progress bar, chips, helpers
     icon.rs            generated icon enum + svg element
-    input.rs           single-line text input (IME, selection, clipboard)
+    input.rs           text input widget (IME, selection, clipboard, wrapping)
     sidebar.rs         local device card + navigation
     titlebar.rs        draggable titlebar and window controls
   views/

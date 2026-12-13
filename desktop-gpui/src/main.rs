@@ -36,9 +36,11 @@ mod windows_firewall;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
+use components::input::ShowCharacterPalette;
 use components::input::{
-    Backspace, Copy, Cut, Delete, End, Home, Left, Paste, Right, SelectAll, SelectLeft,
-    SelectRight, ShowCharacterPalette, Submit,
+    Backspace, Copy, Cut, Delete, Down, End, Home, InsertNewline, Left, Paste, Right, SelectAll,
+    SelectDown, SelectLeft, SelectRight, SelectUp, Submit, Up,
 };
 use gpui::{
     AppContext as _, Bounds, KeyBinding, QuitMode, TaskExt as _, TitlebarOptions,
@@ -145,14 +147,58 @@ fn main() {
             KeyBinding::new("right", Right, Some("TextInput")),
             KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
             KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
+            #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-a", SelectAll, Some("TextInput")),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-a", SelectAll, Some("TextInput")),
+            #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-v", Paste, Some("TextInput")),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
+            #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-c", Copy, Some("TextInput")),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
+            #[cfg(target_os = "macos")]
             KeyBinding::new("cmd-x", Cut, Some("TextInput")),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
             KeyBinding::new("home", Home, Some("TextInput")),
             KeyBinding::new("end", End, Some("TextInput")),
+            #[cfg(target_os = "macos")]
             KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, Some("TextInput")),
             KeyBinding::new("enter", Submit, Some("TextInput")),
+        ]);
+        cx.bind_keys([
+            KeyBinding::new("backspace", Backspace, Some("TextArea")),
+            KeyBinding::new("delete", Delete, Some("TextArea")),
+            KeyBinding::new("left", Left, Some("TextArea")),
+            KeyBinding::new("right", Right, Some("TextArea")),
+            KeyBinding::new("up", Up, Some("TextArea")),
+            KeyBinding::new("down", Down, Some("TextArea")),
+            KeyBinding::new("shift-left", SelectLeft, Some("TextArea")),
+            KeyBinding::new("shift-right", SelectRight, Some("TextArea")),
+            KeyBinding::new("shift-up", SelectUp, Some("TextArea")),
+            KeyBinding::new("shift-down", SelectDown, Some("TextArea")),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-a", SelectAll, Some("TextArea")),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-a", SelectAll, Some("TextArea")),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-v", Paste, Some("TextArea")),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-v", Paste, Some("TextArea")),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-c", Copy, Some("TextArea")),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-c", Copy, Some("TextArea")),
+            #[cfg(target_os = "macos")]
+            KeyBinding::new("cmd-x", Cut, Some("TextArea")),
+            #[cfg(not(target_os = "macos"))]
+            KeyBinding::new("ctrl-x", Cut, Some("TextArea")),
+            KeyBinding::new("home", Home, Some("TextArea")),
+            KeyBinding::new("end", End, Some("TextArea")),
+            KeyBinding::new("enter", InsertNewline, Some("TextArea")),
         ]);
 
         open_main_window(cx, &icon, !launched_from_autostart);

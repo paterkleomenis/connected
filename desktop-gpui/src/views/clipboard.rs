@@ -188,7 +188,9 @@ fn manual_clipboard(
                         "Paste from Clipboard",
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
-                        let text = crate::utils::get_system_clipboard();
+                        let Some(text) = App::read_clipboard_text(cx) else {
+                            return;
+                        };
                         this.clipboard_area_input
                             .update(cx, |input, cx| input.set_content(text, window, cx));
                         cx.notify();
