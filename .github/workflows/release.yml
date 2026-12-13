@@ -42,10 +42,10 @@ jobs:
           sudo apt-get install -y libasound2-dev libudev-dev pkg-config libdbus-1-dev libgtk-3-dev libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev
 
       - name: Build Release
-        run: cargo build --release --verbose
+        run: cargo build --release --verbose -p connected-desktop-gpui
 
       - name: Rename binary
-        run: mv target/release/connected-desktop target/release/connected-desktop-linux-${{ matrix.arch }}
+        run: mv target/release/connected-desktop-gpui target/release/connected-desktop-linux-${{ matrix.arch }}
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v7
@@ -204,17 +204,7 @@ jobs:
 
       - name: Build Release
         shell: pwsh
-        run: |
-          if ("${{ matrix.target }}" -eq "x86_64-pc-windows-msvc") {
-            cargo build --release --verbose
-          } else {
-            cargo build --target ${{ matrix.target }} --release --verbose
-          }
-
-      - name: Clean up WebView2 Ghost Languages
-        shell: pwsh
-        run: |
-          Get-ChildItem -Path target/ -Recurse -Directory | Where-Object { $_.Name -match '^[a-z]{2}(-[A-Za-z]+)?$' -and ((Test-Path "$($_.FullName)\WebView2Loader.dll.mui") -or (Test-Path "$($_.FullName)\Microsoft.Web.WebView2.Core.dll.mui")) } | Remove-Item -Recurse -Force
+        run: cargo build --target ${{ matrix.target }} --release --verbose
 
       - name: Build Windows x64 MSIX
         if: matrix.target == 'x86_64-pc-windows-msvc'

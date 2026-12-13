@@ -191,29 +191,33 @@ bench:
 # Desktop-specific commands
 [doc("Run desktop application (debug)")]
 run-desktop:
-    cargo run -p connected-desktop
+    cargo run -p connected-desktop-gpui
 
 [doc("Run desktop application (release)")]
 run-desktop-release:
-    cargo run -p connected-desktop --release
+    cargo run -p connected-desktop-gpui --release
 
-[doc("Run the GPUI desktop alpha")]
+[doc("Run the GPUI desktop application (alias of run-desktop)")]
 run-desktop-gpui:
     cargo run -p connected-desktop-gpui
 
-[doc("Type-check the GPUI desktop alpha")]
+[doc("Run the legacy Dioxus desktop (fallback)")]
+run-desktop-dioxus:
+    cargo run -p connected-desktop
+
+[doc("Type-check the GPUI desktop application")]
 check-gpui:
     cargo check -p connected-desktop-gpui
 
-[doc("Build the GPUI desktop alpha")]
+[doc("Build the GPUI desktop application")]
 build-gpui:
     cargo build -p connected-desktop-gpui
 
-[doc("Build the shipping Dioxus fallback")]
+[doc("Build the legacy Dioxus desktop (fallback)")]
 build-dioxus:
     cargo build -p connected-desktop
 
-[doc("Test the GPUI desktop alpha")]
+[doc("Test the GPUI desktop application")]
 test-gpui:
     cargo test -p connected-desktop-gpui
 

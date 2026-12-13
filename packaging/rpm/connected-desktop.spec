@@ -13,9 +13,8 @@ Source4:        LICENSE-APACHE
 
 BuildRequires:  gcc
 
-Requires:       gtk3
-Requires:       webkit2gtk4.1
-Requires:       libappindicator-gtk3
+Requires:       libxkbcommon
+Requires:       wayland
 Requires:       openssl
 Requires:       dbus
 
