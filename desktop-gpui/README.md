@@ -22,12 +22,13 @@ Feature set:
   live progress and cancel.
 - **Clipboard**: sync toggle, send the system clipboard or custom text,
   received content with "copy to system clipboard".
-- **Files**: remote directory browser with name/size/date sorting, hidden-file
+- **Files**: virtualised remote directory browser (only visible rows are laid
+  out) with cached filtering/sorting, name/size/date sorting, hidden-file
   toggle, multi-select and bulk download, remote recursive search, per-file
-  download, and image thumbnails. Non-text files open in the platform default
-  application; video/audio stream through a localhost HTTP range proxy.
-  Text files keep an in-app preview with zoom, navigation, save, and
-  open-in-default-app.
+  download, and image thumbnails requested only for visible rows. Non-text
+  files open in the platform default application; video/audio stream through a
+  localhost HTTP range proxy. Text files keep an in-app preview with zoom,
+  navigation, save, and open-in-default-app.
 - **Media**: now playing, play/pause/next/previous, volume, MPRIS bridge on
   Linux.
 - **Phone**: conversations + message thread + compose, contacts, call history,
@@ -50,6 +51,18 @@ Known gaps (tracked for the beta):
   green in CI; a signed release run is still pending.
 - External drag-and-drop into the send dialog is not wired yet.
 - GPUI is pre-1.0. The dependency is pinned to `=0.3.0`.
+
+## Performance
+
+- Rendering uses each platform's native path: Vulkan on Linux (GPU surface
+  tested, GLES fallback), Direct3D 11 on Windows and Metal on macOS. GPUI
+  prefers the compositor's GPU and discrete adapters; set `GPUI_DEVICE_ID` to
+  pin a specific adapter when a machine has several GPUs.
+- The file browser is virtualised (`uniform_list`), reuses its filtered/sorted
+  list between repaints, and only requests thumbnails for visible rows.
+- Dev builds compile the workspace with `opt-level = 1` and dependencies with
+  `opt-level = 2`, so `cargo run` paints smoothly. Release builds use fat LTO,
+  one codegen unit and `panic = "abort"`.
 
 ## Run
 

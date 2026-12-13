@@ -6,10 +6,16 @@ members = ["core", "desktop", "desktop-gpui", "ffi"]
 # packaging jobs until those ports are verified.
 default-members = ["core", "desktop-gpui", "ffi"]
 
+# GPUI redraws every frame, so unoptimised UI code is visibly janky. Optimise
+# the workspace lightly and all dependencies properly, matching how Zed tunes
+# its own dev profile.
 [profile.dev]
-opt-level = 0
+opt-level = 1
 debug = 0
 incremental = true
+
+[profile.dev.package."*"]
+opt-level = 2
 
 # Only optimize heavy crypto/QUIC deps in dev for faster builds,
 # keep debug symbols for better stack traces.

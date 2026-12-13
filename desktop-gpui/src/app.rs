@@ -90,6 +90,25 @@ impl FileSort {
     }
 }
 
+/// Inputs that determine the visible file list. The rendered list is cached so
+/// unrelated repaints (hover, thumbnails arriving) do not re-filter and re-sort
+/// every entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileEntriesKey {
+    pub(crate) device: String,
+    pub(crate) path: String,
+    pub(crate) query: String,
+    pub(crate) show_hidden: bool,
+    pub(crate) sort: FileSort,
+    pub(crate) ascending: bool,
+    pub(crate) files_update: std::time::Instant,
+    pub(crate) files_present: bool,
+    pub(crate) search_update: std::time::Instant,
+    pub(crate) search_request_id: u64,
+    pub(crate) search_present: bool,
+    pub(crate) ui_request_id: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PhoneTab {
     Messages,
@@ -124,8 +143,11 @@ pub struct App {
     pub(crate) thumbnail_requested: std::collections::HashMap<String, std::time::Instant>,
     pub(crate) thumbnail_failed: std::collections::HashSet<String>,
     pub(crate) thumbnail_path: String,
-    pub(crate) files_scroll: gpui::ScrollHandle,
+    pub(crate) files_scroll: gpui::UniformListScrollHandle,
+    pub(crate) files_scroll_bar: gpui::ScrollHandle,
     pub(crate) files_scroll_hovered: bool,
+    pub(crate) file_entries: std::sync::Arc<Vec<connected_core::filesystem::FsEntry>>,
+    pub(crate) file_entries_key: Option<FileEntriesKey>,
     pub(crate) file_sort: FileSort,
     pub(crate) file_sort_asc: bool,
     pub(crate) file_selected: std::collections::HashSet<String>,
@@ -238,6 +260,9 @@ impl App {
             }
         }));
 
+        let files_scroll = gpui::UniformListScrollHandle::new();
+        let files_scroll_bar = files_scroll.0.borrow().base_handle.clone();
+
         let mut app = Self {
             view: if start_device.is_some() {
                 start_view
@@ -269,8 +294,11 @@ impl App {
             thumbnail_requested: std::collections::HashMap::new(),
             thumbnail_failed: std::collections::HashSet::new(),
             thumbnail_path: String::new(),
-            files_scroll: gpui::ScrollHandle::new(),
+            files_scroll,
+            files_scroll_bar,
             files_scroll_hovered: false,
+            file_entries: std::sync::Arc::new(Vec::new()),
+            file_entries_key: None,
             file_sort: FileSort::Name,
             file_sort_asc: true,
             file_selected: std::collections::HashSet::new(),

@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Context, FontWeight, Image, ImageFormat, ImageSource, IntoElement, MouseButton,
-    ObjectFit, Stateful, div, img, point, prelude::*, px,
+    ObjectFit, Stateful, Window, div, img, point, prelude::*, px, uniform_list,
 };
 
-use crate::app::App;
+use crate::app::{App, FileEntriesKey};
 use crate::components::controls::format_bytes;
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
@@ -39,7 +39,6 @@ impl App {
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
         let path = state::get_current_remote_path().lock_or_recover().clone();
-        let files = state::get_current_remote_files().lock_or_recover().clone();
         let query = self.file_search_input.read(cx).content().to_lowercase();
         let cache_scope = format!(
             "{}:{}",
@@ -51,7 +50,7 @@ impl App {
             self.thumbnail_cache.clear();
             self.thumbnail_requested.clear();
             self.thumbnail_failed.clear();
-            self.files_scroll.set_offset(point(px(0.0), px(0.0)));
+            self.files_scroll_bar.set_offset(point(px(0.0), px(0.0)));
         }
         let show_hidden = self.show_hidden_files;
         let device_name = self
@@ -79,197 +78,72 @@ impl App {
             }
         }
 
-        let search_results = if query.is_empty() {
-            None
-        } else {
-            let search = state::get_remote_search().lock_or_recover().clone();
-            if search.request_id == self.file_search_request_id {
-                search.results
-            } else {
-                None
-            }
+        // Only re-filter and re-sort when an input actually changed. Repaints
+        // caused by thumbnails arriving or hover state reuse the cached list.
+        let files_update = *state::get_remote_files_update().lock_or_recover();
+        let files_present = state::get_current_remote_files()
+            .lock_or_recover()
+            .is_some();
+        let (search_request_id, search_present) = {
+            let search = state::get_remote_search().lock_or_recover();
+            (search.request_id, search.results.is_some())
         };
-        let source = search_results.unwrap_or_else(|| files.clone().unwrap_or_default());
-        let mut entries: Vec<FsEntry> = source
-            .into_iter()
-            .filter(|entry| show_hidden || !entry.name.starts_with('.'))
-            .filter(|entry| query.is_empty() || entry.name.to_lowercase().contains(&query))
-            .collect();
-        entries.sort_by(|a, b| compare_entries(a, b, self.file_sort, self.file_sort_asc));
-        let selected_entries: Vec<FsEntry> = entries
-            .iter()
-            .filter(|entry| self.file_selected.contains(&entry.path))
-            .cloned()
-            .collect();
-
-        // Fetch thumbnails progressively: a small budget per frame keeps the
-        // list responsive while still filling in quickly.
-        if let Some((ip, port)) = endpoint.clone() {
-            let mut budget = 4;
-            for entry in entries
-                .iter()
-                .filter(|entry| !matches!(entry.entry_type, FsEntryType::Directory))
-                .filter(|entry| is_image_name(&entry.name))
-            {
-                if budget == 0 {
-                    break;
+        let search_update = *state::get_remote_search_update().lock_or_recover();
+        let entries_key = FileEntriesKey {
+            device: self.selected_device.clone().unwrap_or_default(),
+            path: path.clone(),
+            query: query.clone(),
+            show_hidden,
+            sort: self.file_sort,
+            ascending: self.file_sort_asc,
+            files_update,
+            files_present,
+            search_update,
+            search_request_id,
+            search_present,
+            ui_request_id: self.file_search_request_id,
+        };
+        if self.file_entries_key.as_ref() != Some(&entries_key) {
+            let files = state::get_current_remote_files()
+                .lock_or_recover()
+                .clone()
+                .unwrap_or_default();
+            let source = if query.is_empty() {
+                files
+            } else {
+                let search = state::get_remote_search().lock_or_recover().clone();
+                if search.request_id == self.file_search_request_id {
+                    search.results.unwrap_or(files)
+                } else {
+                    files
                 }
-                if self.thumbnail_cache.contains_key(&entry.path)
-                    || self.thumbnail_failed.contains(&entry.path)
-                {
-                    continue;
-                }
-                let due = self
-                    .thumbnail_requested
-                    .get(&entry.path)
-                    .is_none_or(|requested| requested.elapsed() > Duration::from_secs(30));
-                if due {
-                    state::send_action(AppAction::GetThumbnail {
-                        ip: ip.clone(),
-                        port,
-                        path: entry.path.clone(),
-                    });
-                    self.thumbnail_requested
-                        .insert(entry.path.clone(), Instant::now());
-                    budget -= 1;
-                }
-            }
+            };
+            let mut entries: Vec<FsEntry> = source
+                .into_iter()
+                .filter(|entry| show_hidden || !entry.name.starts_with('.'))
+                .filter(|entry| query.is_empty() || entry.name.to_lowercase().contains(&query))
+                .collect();
+            entries.sort_by(|a, b| compare_entries(a, b, self.file_sort, self.file_sort_asc));
+            self.file_entries = Arc::new(entries);
+            self.file_entries_key = Some(entries_key);
         }
+
+        let entries = self.file_entries.clone();
+        let selected_entries: Vec<FsEntry> = if self.file_selected.is_empty() {
+            Vec::new()
+        } else {
+            entries
+                .iter()
+                .filter(|entry| self.file_selected.contains(&entry.path))
+                .cloned()
+                .collect()
+        };
 
         let parent = parent_path(&path);
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for entry in entries {
-            let is_dir = matches!(entry.entry_type, FsEntryType::Directory);
-            let open_path = entry.path.clone();
-            let preview_path = entry.path.clone();
-            let preview_name = entry.name.clone();
-            let preview_endpoint = endpoint.clone();
-            let download_path = entry.path.clone();
-            let download_name = entry.name.clone();
-            let download_endpoint = endpoint.clone();
-            let thumbnail = if !is_dir && is_image_name(&entry.name) {
-                self.thumbnail_for(&entry.path)
-            } else {
-                None
-            };
-            let is_selected = self.file_selected.contains(&entry.path);
-            let select_path = entry.path.clone();
-
-            rows.push(
-                div()
-                    .id(format!("file-{}", entry.path))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.0))
-                    .px(px(16.0))
-                    .py(px(12.0))
-                    .border_b_1()
-                    .border_color(theme.border_light)
-                    .hover(|style| style.bg(theme.accent_light))
-                    .cursor_pointer()
-                    .child(
-                        checkbox(theme, format!("file-select-{}", entry.path), is_selected)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                if !this.file_selected.remove(&select_path) {
-                                    this.file_selected.insert(select_path.clone());
-                                }
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(24.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(if let Some(image) = thumbnail.clone() {
-                                img(ImageSource::Image(image))
-                                    .size(px(24.0))
-                                    .object_fit(ObjectFit::Cover)
-                                    .rounded(px(4.0))
-                                    .into_any_element()
-                            } else {
-                                icon(
-                                    if is_dir {
-                                        IconName::Folder
-                                    } else {
-                                        IconName::File
-                                    },
-                                    18.0,
-                                    theme.text_tertiary,
-                                )
-                                .into_any_element()
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(theme.text_base))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text_primary)
-                            .truncate()
-                            .child(entry.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(theme.text_xs))
-                            .text_color(theme.text_tertiary)
-                            .child(format_bytes(entry.size)),
-                    )
-                    .when(!is_dir && download_endpoint.is_some(), |d| {
-                        d.child(
-                            icon_square(
-                                theme,
-                                format!("download-{}", entry.path),
-                                IconName::Download,
-                            )
-                            .on_click(cx.listener(
-                                move |_this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    let Some((ip, port)) = download_endpoint.clone() else {
-                                        return;
-                                    };
-                                    state::send_action(AppAction::DownloadFile {
-                                        ip,
-                                        port,
-                                        remote_path: download_path.clone(),
-                                        filename: download_name.clone(),
-                                    });
-                                    cx.notify();
-                                },
-                            )),
-                        )
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if is_dir {
-                            this.open_remote_path(open_path.clone(), cx);
-                        } else if let Some((ip, port)) = preview_endpoint.clone() {
-                            if opens_externally(&preview_name) {
-                                state::send_action(AppAction::OpenRemoteFile {
-                                    ip,
-                                    port,
-                                    remote_path: preview_path.clone(),
-                                    filename: preview_name.clone(),
-                                });
-                                cx.notify();
-                            } else {
-                                this.open_preview(
-                                    ip,
-                                    port,
-                                    preview_path.clone(),
-                                    preview_name.clone(),
-                                    cx,
-                                );
-                            }
-                        }
-                    }))
-                    .into_any_element(),
-            );
-        }
-
+        let list_entries = entries.clone();
+        let list_theme = theme.clone();
+        let list_endpoint = endpoint.clone();
+        let thumbnail_budget = std::cell::Cell::new(4u32);
         let list: AnyElement = if !has_device {
             empty_state(
                 theme,
@@ -277,14 +151,14 @@ impl App {
                 "Select a device",
                 "Pick a paired device from the Devices tab.",
             )
-        } else if files.is_none() {
+        } else if !files_present {
             empty_state(
                 theme,
                 IconName::Folder,
                 "Loading folder…",
                 "The remote device has not returned a listing yet.",
             )
-        } else if rows.is_empty() {
+        } else if entries.is_empty() {
             empty_state(
                 theme,
                 IconName::Folder,
@@ -296,16 +170,41 @@ impl App {
                 "Try a different folder or search term.",
             )
         } else {
-            div()
-                .id("files-scroll")
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.files_scroll)
-                .children(rows)
-                .into_any_element()
+            uniform_list(
+                "files-list",
+                entries.len(),
+                cx.processor(
+                    move |this: &mut App,
+                          range: std::ops::Range<usize>,
+                          _window: &mut Window,
+                          cx: &mut Context<'_, App>| {
+                        let mut rows = Vec::with_capacity(range.len());
+                        for index in range {
+                            let Some(entry) = list_entries.get(index) else {
+                                continue;
+                            };
+                            request_thumbnail(
+                                this,
+                                list_endpoint.as_ref(),
+                                entry,
+                                &thumbnail_budget,
+                            );
+                            rows.push(file_row(
+                                this,
+                                &list_theme,
+                                list_endpoint.as_ref(),
+                                entry,
+                                cx,
+                            ));
+                        }
+                        rows
+                    },
+                ),
+            )
+            .flex_1()
+            .min_h_0()
+            .track_scroll(&self.files_scroll)
+            .into_any_element()
         };
 
         div().flex().flex_col().size_full().p(px(20.0)).child(
@@ -374,6 +273,175 @@ impl App {
                 ),
         )
     }
+}
+
+/// Ask for a thumbnail only for rows that are actually visible, with a small
+/// per-frame budget so scrolling stays responsive.
+fn request_thumbnail(
+    this: &mut App,
+    endpoint: Option<&(String, u16)>,
+    entry: &FsEntry,
+    budget: &std::cell::Cell<u32>,
+) {
+    if budget.get() == 0
+        || matches!(entry.entry_type, FsEntryType::Directory)
+        || !is_image_name(&entry.name)
+    {
+        return;
+    }
+    if this.thumbnail_cache.contains_key(&entry.path) || this.thumbnail_failed.contains(&entry.path)
+    {
+        return;
+    }
+    let due = this
+        .thumbnail_requested
+        .get(&entry.path)
+        .is_none_or(|requested| requested.elapsed() > Duration::from_secs(30));
+    let Some((ip, port)) = endpoint else {
+        return;
+    };
+    if due {
+        state::send_action(AppAction::GetThumbnail {
+            ip: ip.clone(),
+            port: *port,
+            path: entry.path.clone(),
+        });
+        this.thumbnail_requested
+            .insert(entry.path.clone(), Instant::now());
+        budget.set(budget.get() - 1);
+    }
+}
+
+/// One row of the virtualised file list. Uniform height (53 px) is required by
+/// `uniform_list`, so the height is pinned rather than inferred.
+fn file_row(
+    this: &mut App,
+    theme: &Theme,
+    endpoint: Option<&(String, u16)>,
+    entry: &FsEntry,
+    cx: &mut Context<'_, App>,
+) -> AnyElement {
+    let is_dir = matches!(entry.entry_type, FsEntryType::Directory);
+    let open_path = entry.path.clone();
+    let preview_path = entry.path.clone();
+    let preview_name = entry.name.clone();
+    let preview_endpoint = endpoint.cloned();
+    let download_path = entry.path.clone();
+    let download_name = entry.name.clone();
+    let download_endpoint = endpoint.cloned();
+    let thumbnail = if !is_dir && is_image_name(&entry.name) {
+        this.thumbnail_for(&entry.path)
+    } else {
+        None
+    };
+    let is_selected = this.file_selected.contains(&entry.path);
+    let select_path = entry.path.clone();
+
+    div()
+        .id(format!("file-{}", entry.path))
+        .flex()
+        .items_center()
+        .gap(px(12.0))
+        .px(px(16.0))
+        .py(px(12.0))
+        .h(px(53.0))
+        .border_b_1()
+        .border_color(theme.border_light)
+        .hover(|style| style.bg(theme.accent_light))
+        .cursor_pointer()
+        .child(
+            checkbox(theme, format!("file-select-{}", entry.path), is_selected).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if !this.file_selected.remove(&select_path) {
+                        this.file_selected.insert(select_path.clone());
+                    }
+                    cx.notify();
+                }),
+            ),
+        )
+        .child(
+            div()
+                .flex_none()
+                .size(px(24.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(if let Some(image) = thumbnail {
+                    img(ImageSource::Image(image))
+                        .size(px(24.0))
+                        .object_fit(ObjectFit::Cover)
+                        .rounded(px(4.0))
+                        .into_any_element()
+                } else {
+                    icon(
+                        if is_dir {
+                            IconName::Folder
+                        } else {
+                            IconName::File
+                        },
+                        18.0,
+                        theme.text_tertiary,
+                    )
+                    .into_any_element()
+                }),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(theme.text_base))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_primary)
+                .truncate()
+                .child(entry.name.clone()),
+        )
+        .child(
+            div()
+                .text_size(px(theme.text_xs))
+                .text_color(theme.text_tertiary)
+                .child(format_bytes(entry.size)),
+        )
+        .when(!is_dir && download_endpoint.is_some(), |d| {
+            d.child(
+                icon_square(
+                    theme,
+                    format!("download-{}", entry.path),
+                    IconName::Download,
+                )
+                .on_click(cx.listener(move |_this, _, _, cx| {
+                    cx.stop_propagation();
+                    let Some((ip, port)) = download_endpoint.clone() else {
+                        return;
+                    };
+                    state::send_action(AppAction::DownloadFile {
+                        ip,
+                        port,
+                        remote_path: download_path.clone(),
+                        filename: download_name.clone(),
+                    });
+                    cx.notify();
+                })),
+            )
+        })
+        .on_click(cx.listener(move |this, _, _, cx| {
+            if is_dir {
+                this.open_remote_path(open_path.clone(), cx);
+            } else if let Some((ip, port)) = preview_endpoint.clone() {
+                if opens_externally(&preview_name) {
+                    state::send_action(AppAction::OpenRemoteFile {
+                        ip,
+                        port,
+                        remote_path: preview_path.clone(),
+                        filename: preview_name.clone(),
+                    });
+                    cx.notify();
+                } else {
+                    this.open_preview(ip, port, preview_path.clone(), preview_name.clone(), cx);
+                }
+            }
+        }))
+        .into_any_element()
 }
 
 fn browser_header(
@@ -526,7 +594,7 @@ impl App {
 
 impl App {
     fn render_files_scrollbar(&self, theme: &Theme, cx: &mut Context<'_, Self>) -> AnyElement {
-        let Some((_track, thumb, top, _max)) = scroll_metrics(&self.files_scroll) else {
+        let Some((_track, thumb, top, _max)) = scroll_metrics(&self.files_scroll_bar) else {
             return div().into_any_element();
         };
         let opacity = if self.files_scroll_hovered { 1.0 } else { 0.45 };
@@ -561,16 +629,16 @@ impl App {
                 MouseButton::Left,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    let Some((track_h, thumb_h, _, max)) = scroll_metrics(&this.files_scroll)
+                    let Some((track_h, thumb_h, _, max)) = scroll_metrics(&this.files_scroll_bar)
                     else {
                         return;
                     };
-                    let bounds = this.files_scroll.bounds();
+                    let bounds = this.files_scroll_bar.bounds();
                     let track_top = f32::from(bounds.top()) + 4.0;
                     let ratio = ((f32::from(event.position.y) - track_top - thumb_h / 2.0)
                         / (track_h - thumb_h).max(1.0))
                     .clamp(0.0, 1.0);
-                    this.files_scroll
+                    this.files_scroll_bar
                         .set_offset(point(px(0.0), px(-(ratio * max))));
                     cx.notify();
                 }),
@@ -581,16 +649,16 @@ impl App {
                         return;
                     }
                     cx.stop_propagation();
-                    let Some((track_h, thumb_h, _, max)) = scroll_metrics(&this.files_scroll)
+                    let Some((track_h, thumb_h, _, max)) = scroll_metrics(&this.files_scroll_bar)
                     else {
                         return;
                     };
-                    let bounds = this.files_scroll.bounds();
+                    let bounds = this.files_scroll_bar.bounds();
                     let track_top = f32::from(bounds.top()) + 4.0;
                     let ratio = ((f32::from(event.position.y) - track_top - thumb_h / 2.0)
                         / (track_h - thumb_h).max(1.0))
                     .clamp(0.0, 1.0);
-                    this.files_scroll
+                    this.files_scroll_bar
                         .set_offset(point(px(0.0), px(-(ratio * max))));
                     cx.notify();
                 }),
