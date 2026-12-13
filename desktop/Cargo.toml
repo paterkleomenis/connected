@@ -1,5 +1,5 @@
 [package]
-name = "connected-desktop-gpui"
+name = "connected-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,7 +7,7 @@ description = "GPUI front-end for Connected (alpha)"
 publish = false
 
 [[bin]]
-name = "connected-desktop-gpui"
+name = "connected-desktop"
 path = "src/main.rs"
 
 [dependencies]

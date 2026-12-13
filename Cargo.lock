@@ -1205,7 +1205,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "connected-desktop-gpui"
+name = "connected-desktop"
 version = "3.6.0"
 dependencies = [
  "arboard",

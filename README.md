@@ -167,7 +167,7 @@ open ios/Connected.xcodeproj
 Run the desktop application:
 
 ```bash
-cargo run -p connected-desktop-gpui
+cargo run -p connected-desktop
 ```
 
 ### Firewall: usually nothing to do
@@ -207,7 +207,7 @@ on Android) while the receiver's log shows no incoming connection at all.
 ### Project Structure
 
 - `core/`: Shared Rust logic (networking, discovery, encryption).
-- `desktop-gpui/`: Native desktop application for Linux, macOS and Windows (Rust + GPUI).
+- `desktop/`: Native desktop application for Linux, macOS and Windows (Rust + GPUI).
 - `android/`: Native Android application (Kotlin + Jetpack Compose).
 - `ios/`: Native iOS application (SwiftUI + UniFFI Swift bindings).
 - `ffi/`: UniFFI bindings to expose the Rust `core` to Kotlin and Swift.

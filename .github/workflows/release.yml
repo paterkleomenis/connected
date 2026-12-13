@@ -46,10 +46,10 @@ jobs:
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libzstd-dev libssl-dev libvulkan1
 
       - name: Build Release
-        run: cargo build --release --verbose -p connected-desktop-gpui
+        run: cargo build --release --verbose -p connected-desktop
 
       - name: Rename binary
-        run: mv target/release/connected-desktop-gpui target/release/connected-desktop-linux-${{ matrix.arch }}
+        run: mv target/release/connected-desktop target/release/connected-desktop-linux-${{ matrix.arch }}
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v7

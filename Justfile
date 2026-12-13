@@ -101,7 +101,7 @@ ci-windows:
 
 [doc("Build Windows MSIX locally (PowerShell)")]
 build-windows-msix ARCH="x64" PROFILE="release":
-    cargo build -p connected-desktop-gpui --{{PROFILE}} --target {{ARCH}}-pc-windows-msvc
+    cargo build -p connected-desktop --{{PROFILE}} --target {{ARCH}}-pc-windows-msvc
     just clean-webview-locales PROFILE={{PROFILE}}
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-msix.ps1 -Arch {{ARCH}} -Profile {{PROFILE}}
 
@@ -191,27 +191,23 @@ bench:
 # Desktop-specific commands
 [doc("Run desktop application (debug)")]
 run-desktop:
-    cargo run -p connected-desktop-gpui
+    cargo run -p connected-desktop
 
 [doc("Run desktop application (release)")]
 run-desktop-release:
-    cargo run -p connected-desktop-gpui --release
+    cargo run -p connected-desktop --release
 
-[doc("Run the GPUI desktop application (alias of run-desktop)")]
-run-desktop-gpui:
-    cargo run -p connected-desktop-gpui
+[doc("Type-check the desktop application")]
+check-desktop:
+    cargo check -p connected-desktop
 
-[doc("Type-check the GPUI desktop application")]
-check-gpui:
-    cargo check -p connected-desktop-gpui
+[doc("Build the desktop application")]
+build-desktop:
+    cargo build -p connected-desktop
 
-[doc("Build the GPUI desktop application")]
-build-gpui:
-    cargo build -p connected-desktop-gpui
-
-[doc("Test the GPUI desktop application")]
-test-gpui:
-    cargo test -p connected-desktop-gpui
+[doc("Test the desktop application")]
+test-desktop:
+    cargo test -p connected-desktop
 
 # TUI-specific commands (moved out of the workspace; crate lives elsewhere now)
 # All recipes below are commented out until the TUI crate is reinstated.

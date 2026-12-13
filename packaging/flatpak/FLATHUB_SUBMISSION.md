@@ -60,7 +60,7 @@ renders through the Wayland socket; clipboard sync needs the X11 clipboard
 because GNOME/Mutter does not implement the Wayland data-control protocol that
 `arboard` tries first, and the app then falls back to X11. `--socket=fallback-x11`
 with `--socket=wayland` would hide the X11 socket on a Wayland session and
-break clipboard sync. See `ClipboardCache` in `desktop-gpui/src/utils.rs`. Flathub's
+break clipboard sync. See `ClipboardCache` in `desktop/src/utils.rs`. Flathub's
 linter flags the combination of both sockets, so an exception will be requested.
 
 MPRIS: the app owns `org.mpris.MediaPlayer2.io.github.paterkleomenis.Connected`,

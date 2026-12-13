@@ -77,16 +77,16 @@ fn main() {
     }
 
     // Keep the app's own lock/socket namespace.
-    let instance_name = std::env::var("CONNECTED_GPUI_INSTANCE").unwrap_or_else(|_| {
+    let instance_name = std::env::var("CONNECTED_DESKTOP_INSTANCE").unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
             let mut path =
                 dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
-            path.push("connected-gpui-alpha");
+            path.push("connected-desktop-alpha");
             let _ = std::fs::create_dir_all(&path);
-            path.push("connected-desktop-gpui-alpha.lock");
+            path.push("connected-desktop-alpha.lock");
             path.to_string_lossy().into_owned()
         } else {
-            "connected-desktop-gpui-alpha".to_string()
+            "connected-desktop-alpha".to_string()
         }
     });
 

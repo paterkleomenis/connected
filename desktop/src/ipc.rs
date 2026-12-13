@@ -18,7 +18,7 @@ static LAST_WAKEUP_MARKER: AtomicU64 = AtomicU64::new(0);
 
 fn connected_data_dir() -> PathBuf {
     let data_dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
-    data_dir.join("connected-gpui-alpha")
+    data_dir.join("connected-desktop-alpha")
 }
 
 fn wakeup_marker_path() -> PathBuf {

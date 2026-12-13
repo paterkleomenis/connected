@@ -66,7 +66,7 @@ Known gaps (tracked for the beta):
 ## Run
 
 ```bash
-cargo run -p connected-desktop-gpui
+cargo run -p connected-desktop
 ```
 
 Requirements:
@@ -80,13 +80,13 @@ Requirements:
   demo (fresh identity, no network contention) run it with separate XDG roots:
 
   ```bash
-  XDG_DATA_HOME=/tmp/connected-gpui/data \
-  XDG_CONFIG_HOME=/tmp/connected-gpui/config \
-  cargo run -p connected-desktop-gpui
+  XDG_DATA_HOME=/tmp/connected-desktop/data \
+  XDG_CONFIG_HOME=/tmp/connected-desktop/config \
+  cargo run -p connected-desktop
   ```
 
 The crate is in `default-members`, so a plain `cargo build` builds the GPUI
-app. It can also be built explicitly with `-p connected-desktop-gpui`.
+app. It can also be built explicitly with `-p connected-desktop`.
 
 ## Layout
 

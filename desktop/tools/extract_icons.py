@@ -5,9 +5,9 @@ Reads `../desktop/src/components/icon.rs`, writes one SVG per icon to
 `assets/icons/`, and regenerates `src/icons_data.rs` and
 `src/components/icon.rs`.
 
-Run from the repository root or from `desktop-gpui/`:
+Run from the repository root or from `desktop/`:
 
-    python3 desktop-gpui/tools/extract_icons.py
+    python3 desktop/tools/extract_icons.py
 """
 
 from __future__ import annotations

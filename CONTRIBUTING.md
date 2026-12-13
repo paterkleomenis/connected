@@ -71,7 +71,7 @@ For platform-specific work, use the matching `just` recipes when available.
 ## Code Quality Standards
 
 - Prefer small, direct changes over broad rewrites where possible.
-- Follow the existing project structure: shared Rust logic belongs in `core/`, desktop code in `desktop-gpui/`, Android code in `android/`, iOS code in `ios/`, and UniFFI bindings in `ffi/`. Updates in `core` usually require updates in `ffi` as well.
+- Follow the existing project structure: shared Rust logic belongs in `core/`, desktop code in `desktop/`, Android code in `android/`, iOS code in `ios/`, and UniFFI bindings in `ffi/`. Updates in `core` usually require updates in `ffi` as well.
 - Keep protocol, encryption, discovery, and permission changes easy to review. Document behavior changes in the pull request.
 - Run `just ci` before committing, and make sure it passes. Let us know if you're having trouble at any point.
 - Add or update tests for bug fixes and behavior changes where practical.

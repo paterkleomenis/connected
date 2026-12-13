@@ -148,7 +148,7 @@ jobs:
                 cargo clippy -p connected-core -p connected-ffi --target "$target" -- -D warnings
                 ;;
               *)
-                cargo clippy -p connected-core -p connected-desktop-gpui -p connected-ffi --target "$target" -- -D warnings
+                cargo clippy -p connected-core -p connected-desktop -p connected-ffi --target "$target" -- -D warnings
                 ;;
             esac
             echo "::endgroup::"
@@ -258,7 +258,7 @@ jobs:
         run: cargo test --verbose
 
       - name: Rename binary
-        run: mv target/debug/connected-desktop-gpui target/debug/connected-desktop-linux-${{ matrix.arch }}
+        run: mv target/debug/connected-desktop target/debug/connected-desktop-linux-${{ matrix.arch }}
 
       - name: Upload Linux Build
         uses: actions/upload-artifact@v7
