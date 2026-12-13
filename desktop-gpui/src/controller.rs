@@ -3222,27 +3222,17 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                         );
                         let c = client.clone();
                         tokio::spawn(async move {
-                            let picked = rfd::AsyncFileDialog::new()
-                                .set_title("Select files to send")
-                                .pick_files()
-                                .await;
+                            let paths = pick_files_to_send().await;
                             info!(
                                 "PickAndSendFiles: dialog closed, {} file(s) selected",
-                                picked.as_ref().map(|v| v.len()).unwrap_or(0)
+                                paths.len()
                             );
-                            if let Some(handles) = picked {
-                                let paths: Vec<String> = handles
-                                    .into_iter()
-                                    .map(|h| h.path().display().to_string())
-                                    .collect();
 
-                                if !paths.is_empty()
-                                    && let (Some(c), Ok(ip)) = (c, device.ip.parse())
-                                {
-                                    for path in paths {
-                                        let _ =
-                                            c.send_file(ip, device.port, PathBuf::from(path)).await;
-                                    }
+                            if !paths.is_empty()
+                                && let (Some(c), Ok(ip)) = (c, device.ip.parse())
+                            {
+                                for path in paths {
+                                    let _ = c.send_file(ip, device.port, PathBuf::from(path)).await;
                                 }
                             }
                         });
@@ -3275,6 +3265,37 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
     if let Some(handle) = clipboard_monitor {
         handle.abort();
     }
+}
+
+/// Open the native "select files" dialog for a tray-initiated send.
+async fn pick_files_to_send() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    let picked = {
+        let picked = tokio::task::spawn_blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Select files to send")
+                .pick_files()
+        })
+        .await
+        .unwrap_or_default();
+
+        picked.map(|paths| paths.into_iter().map(rfd::FileHandle::from).collect())
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let picked = rfd::AsyncFileDialog::new()
+        .set_title("Select files to send")
+        .pick_files()
+        .await;
+
+    picked
+        .map(|handles: Vec<rfd::FileHandle>| {
+            handles
+                .iter()
+                .map(|handle| handle.path().display().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 async fn download_and_open(
