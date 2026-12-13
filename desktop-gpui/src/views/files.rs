@@ -340,6 +340,7 @@ fn file_row(
     div()
         .id(format!("file-{}", entry.path))
         .flex()
+        .w_full()
         .items_center()
         .gap(px(12.0))
         .px(px(16.0))

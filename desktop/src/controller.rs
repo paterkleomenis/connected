@@ -2862,24 +2862,10 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                     "Refreshed discovery due to adapter state change - performing lightweight refresh"
                 );
                 if let Some(c) = &client {
+                    // Only devices that discovery actually finds should become
+                    // visible. Re-injecting the IPs stored in settings resurrected
+                    // stale devices from previous networks as if they were online.
                     c.refresh_discovery();
-
-                    let saved = get_saved_devices_setting();
-                    for (device_id, info) in saved {
-                        if info.ip == "0.0.0.0" {
-                            continue;
-                        }
-                        let device_type = info.device_type;
-                        if let Ok(ip) = info.ip.parse() {
-                            let _ = c.inject_proximity_device(
-                                device_id,
-                                info.name,
-                                device_type,
-                                ip,
-                                info.port,
-                            );
-                        }
-                    }
                 }
             }
             AppAction::RefreshDevices => {

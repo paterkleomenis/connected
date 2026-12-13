@@ -718,19 +718,7 @@ pub fn get_default_device() -> Option<DeviceInfo> {
         return Some(device);
     }
 
-    // If no active device, fallback to the first saved device from settings
-    get_saved_devices_setting()
-        .into_iter()
-        .next()
-        .map(|(id, info)| DeviceInfo {
-            id,
-            name: info.name,
-            ip: info.ip,
-            port: info.port,
-            device_type: info.device_type,
-            is_trusted: true,
-            is_pending: false,
-        })
+    None
 }
 
 pub fn set_selected_device(device: Option<DeviceInfo>) {
