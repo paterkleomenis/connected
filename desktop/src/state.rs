@@ -939,6 +939,11 @@ pub(crate) fn open_macos_notification_settings() {
     }
 }
 
+/// The settings UI is shared across platforms, so keep a no-op for the
+/// non-macOS build where the button is hidden by `cfg!`.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn open_macos_notification_settings() {}
+
 /// Add a notification to the in-app toast stack.
 ///
 /// This is the fallback whenever a system notification cannot be delivered:
