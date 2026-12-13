@@ -1,5 +1,6 @@
 use gpui::{
-    AnyElement, FontWeight, IntoElement, MouseButton, Rgba, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, FontWeight, IntoElement, MouseButton, Rgba, Window, WindowControlArea, div,
+    prelude::*, px, rgb, rgba,
 };
 
 use crate::app::App;
@@ -53,13 +54,16 @@ pub fn titlebar(theme: &Theme, is_maximized: bool) -> impl IntoElement {
                 .h_full()
                 .px(px(12.0))
                 .when(cfg!(target_os = "macos"), |d| d.pl(px(78.0)))
-                .on_mouse_down(MouseButton::Left, |event, window, _| {
-                    if event.click_count == 2 {
-                        window.zoom_window();
-                        window.refresh();
-                    } else {
-                        window.start_window_move();
-                    }
+                .window_control_area(WindowControlArea::Drag)
+                .when(!cfg!(target_os = "windows"), |d| {
+                    d.on_mouse_down(MouseButton::Left, |event, window, _| {
+                        if event.click_count == 2 {
+                            window.zoom_window();
+                            window.refresh();
+                        } else {
+                            window.start_window_move();
+                        }
+                    })
                 })
                 .child(icon(IconName::Logo, 16.0, titlebar_text()))
                 .child(
