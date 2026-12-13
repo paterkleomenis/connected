@@ -597,7 +597,9 @@ impl App {
             port: device.port,
             paths,
         });
-        self.set_view(View::Transfers, cx);
+        // Stay on the current screen like the Dioxus app; the global transfer
+        // bar shows progress and completion.
+        cx.notify();
     }
 
     pub(crate) fn send_clipboard_text(
