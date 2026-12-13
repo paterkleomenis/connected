@@ -122,7 +122,6 @@ mod imp {
             StandardItem {
                 label: "Send Files...".to_string(),
                 activate: Box::new(|_: &mut ConnectedTray| {
-                    crate::ipc::request_wakeup();
                     state::send_action(AppAction::PickAndSendFiles);
                 }),
                 ..Default::default()
@@ -432,10 +431,7 @@ mod desktop_imp {
     fn dispatch(id: &str) {
         match id {
             "show" => crate::ipc::toggle_window(),
-            "send_files" => {
-                crate::ipc::request_wakeup();
-                state::send_action(AppAction::PickAndSendFiles);
-            }
+            "send_files" => state::send_action(AppAction::PickAndSendFiles),
             "refresh" => state::send_action(AppAction::RefreshDevices),
             "quit" => crate::ipc::quit_application(),
             _ => {
