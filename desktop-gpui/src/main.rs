@@ -5,7 +5,7 @@
 
 //! GPUI front-end for Connected (alpha).
 //!
-//! A native port of the Dioxus desktop UI. Discovery, pairing, transfers,
+//! Native desktop UI. Discovery, pairing, transfers,
 //! clipboard, remote files, media, telephony and settings run through the same
 //! application controller as the shipping app.
 
@@ -76,8 +76,7 @@ fn main() {
         windows_firewall::run_install_and_exit();
     }
 
-    // The alpha uses its own lock/socket namespace so it can be launched
-    // alongside the shipping Dioxus build during the transition.
+    // Keep the app's own lock/socket namespace.
     let instance_name = std::env::var("CONNECTED_GPUI_INSTANCE").unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
             let mut path =

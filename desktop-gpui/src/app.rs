@@ -590,7 +590,7 @@ impl App {
             port: device.port,
             paths,
         });
-        // Stay on the current screen like the Dioxus app; the global transfer
+        // Stay on the current screen; the global transfer
         // bar shows progress and completion.
         cx.notify();
     }

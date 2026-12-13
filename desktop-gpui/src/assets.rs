@@ -1,4 +1,4 @@
-//! Embedded assets. Icons are generated from the Dioxus `IconType` set by
+//! Embedded assets. Icons are generated from the original icon set by
 //! `tools/extract_icons.py`; the app logo is shared with the current desktop app.
 
 use std::borrow::Cow;

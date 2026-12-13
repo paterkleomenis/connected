@@ -19,15 +19,15 @@ Manifests and metadata for the Flatpak packages.
 
 ## How it works
 
-- **Runtime**: `org.gnome.Platform//51` (ships the WebKitGTK the
-  Dioxus/wry webview links against). GNOME 51 sits on Freedesktop 26.08,
-  which is where the `rust-stable` toolchain extension comes from — no
-  rustup, no downloads at build time.
+- **Runtime**: `org.gnome.Platform//51` (ships the Wayland/X11, font and
+  Vulkan loader libraries the GPUI app links against). GNOME 51 sits on
+  Freedesktop 26.08, which is where the `rust-stable` toolchain extension
+  comes from — no rustup, no downloads at build time.
 - **Dependencies**: all crates (including the `single-instance` git dep)
   are vendored and checksum-pinned in `cargo-sources.json`, so
   `cargo build --offline --locked` runs without network.
 - **Wayland/X11**: `--socket=wayland` + `--socket=x11` (with `--share=ipc`).
-  Both are intentional: the webview renders natively on Wayland, while
+  Both are intentional: the app renders natively on Wayland, while
   clipboard sync uses `arboard`, which tries the Wayland data-control protocol
   first but falls back to the X11 clipboard; Mutter does not implement
   data-control. `--socket=fallback-x11` would remove the X11 socket on Wayland

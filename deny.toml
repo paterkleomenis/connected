@@ -29,7 +29,7 @@ version = 2
 yanked = "warn"
 
 # Ignore advisories for unmaintained crates we can't easily replace
-# These are transitive dependencies from dioxus-desktop and other UI crates
+# These are transitive dependencies from the UI and desktop protocol crates
 ignore = [
   # paste no longer maintained - transitive dep
   "RUSTSEC-2024-0436",

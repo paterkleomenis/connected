@@ -368,7 +368,7 @@ pub fn resolve_ui(mode: ThemeMode, window: &Window, blur_enabled: bool) -> Theme
         let titlebar = (0.62 - 0.0028 * f32::from(strength)).clamp(0.12, 0.95);
 
         if theme.dark {
-            // Values from the Dioxus `.native-blur` theme. Translucent surfaces
+            // Values from the original frosted-glass theme. Translucent surfaces
             // let the compositor's blurred wallpaper show through as glass.
             theme.app_bg = with_alpha(0x1c1c1e, alpha);
             theme.bg_secondary = with_alpha(0x1c1c1e, soft);
