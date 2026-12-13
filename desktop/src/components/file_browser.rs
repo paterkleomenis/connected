@@ -712,6 +712,10 @@ pub fn FileBrowser(device: DeviceInfo, on_close: EventHandler<()>) -> Element {
                                 FsEntryType::Directory => "var(--accent)",
                                 _ => "var(--text-secondary)",
                             };
+                            let size_label = match entry.entry_type {
+                                FsEntryType::Directory => "—".to_string(),
+                                _ => format_file_size(entry.size),
+                            };
                             let entry_path_for_toggle = entry.path.clone();
 
                             rsx! {
@@ -782,7 +786,7 @@ pub fn FileBrowser(device: DeviceInfo, on_close: EventHandler<()>) -> Element {
                                             span { class: "entry-path", " · {rel_parent}" }
                                         }
                                     }
-                                    span { class: "size", "{format_file_size(entry.size)}" }
+                                    span { class: "size", "{size_label}" }
                                 }
                             }
                         }

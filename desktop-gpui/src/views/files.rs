@@ -336,6 +336,13 @@ fn file_row(
     };
     let is_selected = this.file_selected.contains(&entry.path);
     let select_path = entry.path.clone();
+    // Directory metadata sizes are meaningless (they differ per filesystem and
+    // can be a block count), so show a placeholder instead of a bogus byte size.
+    let size_label = if is_dir {
+        "—".to_string()
+    } else {
+        format_bytes(entry.size)
+    };
 
     div()
         .id(format!("file-{}", entry.path))
@@ -401,7 +408,7 @@ fn file_row(
             div()
                 .text_size(px(theme.text_xs))
                 .text_color(theme.text_tertiary)
-                .child(format_bytes(entry.size)),
+                .child(size_label),
         )
         .when(!is_dir && download_endpoint.is_some(), |d| {
             d.child(
@@ -691,6 +698,9 @@ fn compare_entries(a: &FsEntry, b: &FsEntry, key: crate::app::FileSort, asc: boo
         } else {
             Ordering::Greater
         };
+    }
+    if dir_a && matches!(key, crate::app::FileSort::Size) {
+        return a.name.to_lowercase().cmp(&b.name.to_lowercase());
     }
     let ordering = match key {
         crate::app::FileSort::Name => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
