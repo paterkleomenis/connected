@@ -159,6 +159,7 @@ fn main() {
             // the window when the tray asks for it.
             let icon_for_task = icon.clone();
             cx.spawn(async move |cx| {
+                let mut last_tray_visible = ipc::window_is_visible();
                 loop {
                     cx.background_executor()
                         .timer(Duration::from_millis(250))
@@ -190,6 +191,11 @@ fn main() {
                     } else if cx.update(|cx| cx.windows().is_empty()) {
                         ipc::set_window_visible(false);
                     }
+                    let visible = ipc::window_is_visible();
+                    if visible != last_tray_visible {
+                        last_tray_visible = visible;
+                        crate::tray::refresh_global();
+                    }
                 }
             })
             .detach();
@@ -200,6 +206,7 @@ fn main() {
 
 fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>, show: bool) {
     tracing::info!("Opening main window (show={show})");
+    ipc::set_window_visible(show);
     let bounds = Bounds::centered(None, size(px(1100.0), px(700.0)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),

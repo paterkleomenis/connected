@@ -122,6 +122,7 @@ mod imp {
             StandardItem {
                 label: "Send Files...".to_string(),
                 activate: Box::new(|_: &mut ConnectedTray| {
+                    crate::ipc::request_wakeup();
                     state::send_action(AppAction::PickAndSendFiles);
                 }),
                 ..Default::default()
@@ -429,7 +430,10 @@ mod desktop_imp {
     fn dispatch(id: &str) {
         match id {
             "show" => crate::ipc::toggle_window(),
-            "send_files" => state::send_action(AppAction::PickAndSendFiles),
+            "send_files" => {
+                crate::ipc::request_wakeup();
+                state::send_action(AppAction::PickAndSendFiles);
+            }
             "refresh" => state::send_action(AppAction::RefreshDevices),
             "quit" => crate::ipc::quit_application(),
             _ => {
@@ -491,7 +495,12 @@ mod desktop_imp {
 
     fn build_menu() -> Menu {
         let menu = Menu::new();
-        let show = MenuItem::with_id("show", "Open/Hide", true, None::<Accelerator>);
+        let show_label = if crate::ipc::window_is_visible() {
+            "Hide"
+        } else {
+            "Open"
+        };
+        let show = MenuItem::with_id("show", show_label, true, None::<Accelerator>);
         let send_files =
             MenuItem::with_id("send_files", "Send Files...", true, None::<Accelerator>);
         menu.append_items(&[
