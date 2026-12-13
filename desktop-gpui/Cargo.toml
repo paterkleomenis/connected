@@ -104,5 +104,8 @@ windows = { version = "0.101", features = [
 ] }
 tauri-winrt-notification = "0.8"
 
+[build-dependencies]
+winres = "0.1"
+
 [lints]
 workspace = true

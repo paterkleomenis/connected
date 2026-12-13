@@ -2,32 +2,32 @@ fn main() {
     let Ok(target_os) = std::env::var("CARGO_CFG_TARGET_OS") else {
         return;
     };
-    if target_os == "windows" {
-        let mut res = winres::WindowsResource::new();
-        // Use absolute path to ensure windres finds it
-        let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-        let icon_path = std::path::Path::new(&manifest_dir)
-            .join("assets")
-            .join("icon.ico");
+    if target_os != "windows" {
+        return;
+    }
 
-        eprintln!("Icon path: {:?}", icon_path);
-        if icon_path.exists() {
-            if let Some(path_str) = icon_path.to_str() {
-                res.set_icon(path_str);
-            } else {
-                eprintln!(
-                    "cargo:warning=Icon path contains invalid UTF-8, skipping icon embedding"
-                );
-            }
-        } else {
-            eprintln!(
-                "cargo:warning=Icon not found at {:?}, continuing without icon",
-                icon_path
-            );
-        }
+    let mut res = winres::WindowsResource::new();
+    // Use absolute path to ensure windres finds it
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR")
+        .expect("cargo always sets CARGO_MANIFEST_DIR for build scripts");
+    let icon_path = std::path::Path::new(&manifest_dir)
+        .join("assets")
+        .join("logo.ico");
+    println!("cargo::rerun-if-changed={}", icon_path.display());
 
-        // Dioxus/WebView2 usually needs a manifest for high DPI and controls
-        res.set_manifest(r#"
+    if !icon_path.exists() {
+        println!(
+            "cargo::warning=Icon not found at {}, continuing without icon",
+            icon_path.display()
+        );
+    } else if let Some(path_str) = icon_path.to_str() {
+        res.set_icon(path_str);
+    } else {
+        println!("cargo::warning=Icon path contains invalid UTF-8, skipping icon embedding");
+    }
+
+    // Dioxus/WebView2 usually needs a manifest for high DPI and controls
+    res.set_manifest(r#"
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
@@ -51,17 +51,15 @@ fn main() {
 </assembly>
 "#);
 
-        // Point to the correct windres tool for cross-compilation
-        if std::env::consts::OS == "linux" {
-            res.set_toolkit_path("/usr/bin");
-            res.set_windres_path("x86_64-w64-mingw32-windres");
-        }
+    // Point to the correct windres tool for cross-compilation
+    if std::env::consts::OS == "linux" {
+        res.set_toolkit_path("/usr/bin");
+        res.set_windres_path("x86_64-w64-mingw32-windres");
+    }
 
-        if let Err(e) = res.compile() {
-            eprintln!(
-                "cargo:warning=Failed to compile Windows resources: {}. Continuing without them.",
-                e
-            );
-        }
+    if let Err(e) = res.compile() {
+        println!(
+            "cargo::warning=Failed to compile Windows resources: {e}. Continuing without them."
+        );
     }
 }
