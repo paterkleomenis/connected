@@ -133,74 +133,70 @@ impl App {
         } else {
             "Send Files"
         };
-        let drop_text = if is_folder {
-            "Click to browse a folder"
-        } else {
-            "Click to browse or drag files here"
-        };
-        let support_text = if is_folder {
-            "Folder will be sent as a zip archive"
-        } else {
-            "Supports multiple files and types"
-        };
-        let button_text = if is_folder {
+        let button_text = if !has_files {
+            if is_folder {
+                "Select Folder".to_string()
+            } else {
+                "Select Files".to_string()
+            }
+        } else if is_folder {
             "Send Folder".to_string()
         } else if paths.len() > 1 {
             format!("Send {} Files", paths.len())
-        } else if has_files {
-            "Send File".to_string()
         } else {
-            "Select Files".to_string()
+            "Send File".to_string()
         };
 
         let send_id = device_id.to_string();
 
-        let drop_zone = div()
-            .id("send-drop-zone")
-            .w_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(8.0))
-            .p(px(40.0))
-            .rounded(px(theme.radius_xl))
-            .bg(theme.bg_tertiary)
-            .border_2()
-            .border_dashed()
-            .border_color(theme.border_strong)
-            .cursor_pointer()
-            .hover(|style| style.border_color(theme.accent).bg(theme.accent_light))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.browse_send_files(is_folder, cx);
-                cx.notify();
-            }))
-            .when(!has_files, |d| {
-                d.child(icon(IconName::Upload, 48.0, theme.text_tertiary))
+        // Show a file list only once something is selected. The empty dashed
+        // "drop here" placeholder duplicated the Select button (external drag
+        // and drop is not wired yet), so it was removed.
+        let content: Option<AnyElement> = if has_files {
+            let shown: Vec<String> = if paths.len() > 3 {
+                vec![
+                    paths[0].clone(),
+                    paths[1].clone(),
+                    format!("... and {} more", paths.len() - 2),
+                ]
+            } else {
+                paths.clone()
+            };
+            Some(
+                div()
+                    .id("send-selection")
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .p(px(16.0))
+                    .rounded(px(theme.radius_xl))
+                    .bg(theme.bg_tertiary)
+                    .border_1()
+                    .border_color(theme.border)
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(theme.accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.browse_send_files(is_folder, cx);
+                        cx.notify();
+                    }))
                     .child(
                         div()
-                            .text_size(px(theme.text_md))
-                            .text_color(theme.text_secondary)
-                            .child(drop_text),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(icon(IconName::Check, 16.0, theme.success))
+                            .child(
+                                div()
+                                    .text_size(px(theme.text_sm))
+                                    .text_color(theme.text_secondary)
+                                    .child(if paths.len() == 1 {
+                                        "1 item selected".to_string()
+                                    } else {
+                                        format!("{} items selected", paths.len())
+                                    }),
+                            ),
                     )
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_tertiary)
-                            .child(support_text),
-                    )
-            })
-            .when(has_files, |d| {
-                let shown: Vec<String> = if paths.len() > 3 {
-                    vec![
-                        paths[0].clone(),
-                        paths[1].clone(),
-                        format!("... and {} more", paths.len() - 2),
-                    ]
-                } else {
-                    paths.clone()
-                };
-                d.child(icon(IconName::Check, 48.0, theme.success))
                     .child(div().flex().flex_col().w_full().gap(px(6.0)).children(
                         shown.into_iter().map(|path| {
                             div()
@@ -235,7 +231,11 @@ impl App {
                                 cx.notify();
                             })),
                     )
-            });
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
 
         let mut send_button = div()
             .id("send-confirm")
@@ -274,7 +274,14 @@ impl App {
                     this.confirm_send_files(send_id.clone(), cx);
                 }));
         } else {
-            send_button = send_button.opacity(0.5).child(button_text);
+            send_button = send_button
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.bg_hover).border_color(theme.accent))
+                .child(button_text)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.browse_send_files(is_folder, cx);
+                    cx.notify();
+                }));
         }
 
         div()
@@ -350,7 +357,7 @@ impl App {
                                     .child(name),
                             ),
                     )
-                    .child(drop_zone)
+                    .when_some(content, |d, content| d.child(content))
                     .child(
                         div()
                             .flex()
