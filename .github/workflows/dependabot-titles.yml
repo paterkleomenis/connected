@@ -32,7 +32,7 @@ jobs:
 
           retitle() {
             local pr_number="$1" head_ref="$2" current_title="$3"
-            local title last_editor body bump dep from_ver to_ver single_title
+            local title last_editor body bump dep to_ver single_title
 
             if [[ "$head_ref" =~ -[0-9a-f]{10}$ ]]; then
               case "$head_ref" in
@@ -58,9 +58,9 @@ jobs:
 
               body="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" --jq '.body')"
               if grep -qE '^Bumps the .* group .*with 1 update' <<<"$body"; then
-                bump="$(sed -nE 's/^Updates `([^`]+)` from ([^ ]+) to ([^ ]+).*/\1 \2 \3/p' <<<"$body" | head -n1)"
+                bump="$(sed -nE 's/^Updates `([^`]+)` from [^ ]+ to ([^ ]+).*/\1 \2/p' <<<"$body" | head -n1)"
                 if [ -n "$bump" ]; then
-                  read -r dep from_ver to_ver <<<"$bump"
+                  read -r dep to_ver <<<"$bump"
                   title="${title%%:*}: bump $dep to $to_ver"
                 fi
               fi
@@ -85,7 +85,7 @@ jobs:
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" |
-              jq -r --arg repo "$GITHUB_REPOSITORY" '.[][] | select(.user.login == "dependabot[bot]" and .head.repo.full_name == $repo) | [.number, .head.ref, .title] | @tsv' |
+              jq -r '.[][] | select(.user.login == "dependabot[bot]" and .head.repo.full_name == env.GITHUB_REPOSITORY) | [.number, .head.ref, .title] | @tsv' |
               while IFS=$'\t' read -r pr_number head_ref current_title; do
                 retitle "$pr_number" "$head_ref" "$current_title"
               done
