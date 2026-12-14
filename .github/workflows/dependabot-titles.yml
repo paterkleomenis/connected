@@ -3,6 +3,7 @@ name: Dependabot PR titles
 on:
   pull_request_target:
     types: [opened, reopened, synchronize, edited]
+  workflow_dispatch:
 
 permissions:
   issues: read
@@ -12,47 +13,66 @@ jobs:
   retitle:
     name: Set grouped update title
     if: |
-      github.event.pull_request.user.login == 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.pull_request.user.login == 'dependabot[bot]' &&
+        github.event.pull_request.head.repo.full_name == github.repository
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Retitle grouped Dependabot PR
         env:
           GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           CURRENT_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
 
-          # Group branch names end with Dependabot's 10-character group hash.
-          # Single-dependency branches use the dependency name/version instead.
-          if [[ ! "$HEAD_REF" =~ -[0-9a-f]{10}$ ]]; then
-            exit 0
-          fi
+          retitle() {
+            local pr_number="$1" head_ref="$2" current_title="$3"
+            local title last_editor
 
-          case "$HEAD_REF" in
-            dependabot/cargo/cargo-minor-patch-*)
-              title="chore(deps): minor cargo dependency updates" ;;
-            dependabot/cargo/gpui-*)
-              title="chore(deps): update GPUI dependencies" ;;
-            dependabot/gradle/android/gradle-minor-patch-*)
-              title="chore(deps): minor gradle dependency updates" ;;
-            dependabot/gradle/android/android-gradle-plugin-*)
-              title="chore(deps): update Android Gradle Plugin" ;;
-            dependabot/gradle/android/kotlin-*)
-              title="chore(deps): update Kotlin plugins" ;;
-            dependabot/gradle/android/androidx-compose-*)
-              title="chore(deps): update Compose dependencies" ;;
-            dependabot/gradle/android/androidx-media3-*)
-              title="chore(deps): update Media3 dependencies" ;;
-            dependabot/github_actions/github-actions-*)
-              title="ci(deps): GitHub Actions updates" ;;
-            *)
-              exit 0 ;;
-          esac
+            # Group branch names end with Dependabot's 10-character group hash.
+            # Single-dependency branches use the dependency name/version instead.
+            if [[ ! "$head_ref" =~ -[0-9a-f]{10}$ ]]; then
+              return 0
+            fi
 
-          last_editor="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/timeline" --paginate --slurp | jq -r '[.[] | .[] | select(.event == "renamed")] | last | .actor.login // empty')"
-          if [ "$CURRENT_TITLE" != "$title" ] && { [ -z "$last_editor" ] || [ "$last_editor" = "dependabot[bot]" ]; }; then
-            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --title "$title"
+            case "$head_ref" in
+              dependabot/cargo/cargo-minor-patch-*)
+                title="chore(deps): minor cargo dependency updates" ;;
+              dependabot/cargo/gpui-*)
+                title="chore(deps): update GPUI dependencies" ;;
+              dependabot/gradle/android/gradle-minor-patch-*)
+                title="chore(deps): minor gradle dependency updates" ;;
+              dependabot/gradle/android/android-gradle-plugin-*)
+                title="chore(deps): update Android Gradle Plugin" ;;
+              dependabot/gradle/android/kotlin-*)
+                title="chore(deps): update Kotlin plugins" ;;
+              dependabot/gradle/android/androidx-compose-*)
+                title="chore(deps): update Compose dependencies" ;;
+              dependabot/gradle/android/androidx-media3-*)
+                title="chore(deps): update Media3 dependencies" ;;
+              dependabot/github_actions/github-actions-*)
+                title="ci(deps): GitHub Actions updates" ;;
+              *)
+                return 0 ;;
+            esac
+
+            last_editor="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr_number/timeline" --paginate --slurp | jq -r '[.[] | .[] | select(.event == "renamed")] | last | .actor.login // empty')"
+            if [ "$current_title" != "$title" ] && { [ -z "$last_editor" ] || [ "$last_editor" = "dependabot[bot]" ]; }; then
+              gh pr edit "$pr_number" --repo "$GITHUB_REPOSITORY" --title "$title"
+            fi
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" |
+              jq -r --arg repo "$GITHUB_REPOSITORY" '.[][] | select(.user.login == "dependabot[bot]" and .head.repo.full_name == $repo) | [.number, .head.ref, .title] | @tsv' |
+              while IFS=$'\t' read -r pr_number head_ref current_title; do
+                retitle "$pr_number" "$head_ref" "$current_title"
+              done
+          else
+            retitle "$PR_NUMBER" "$HEAD_REF" "$CURRENT_TITLE"
           fi
