@@ -32,42 +32,49 @@ jobs:
 
           retitle() {
             local pr_number="$1" head_ref="$2" current_title="$3"
-            local title last_editor body bump dep from_ver to_ver
+            local title last_editor body bump dep from_ver to_ver single_title
 
-            # Group branch names end with Dependabot's 10-character group hash.
-            # Single-dependency branches use the dependency name/version instead.
-            if [[ ! "$head_ref" =~ -[0-9a-f]{10}$ ]]; then
-              return 0
-            fi
+            if [[ "$head_ref" =~ -[0-9a-f]{10}$ ]]; then
+              case "$head_ref" in
+                dependabot/cargo/cargo-minor-patch-*)
+                  title="chore(deps): minor cargo dependency updates" ;;
+                dependabot/cargo/gpui-*)
+                  title="chore(deps): update GPUI dependencies" ;;
+                dependabot/gradle/android/gradle-minor-patch-*)
+                  title="chore(deps): minor gradle dependency updates" ;;
+                dependabot/gradle/android/android-gradle-plugin-*)
+                  title="chore(deps): update Android Gradle Plugin" ;;
+                dependabot/gradle/android/kotlin-*)
+                  title="chore(deps): update Kotlin plugins" ;;
+                dependabot/gradle/android/androidx-compose-*)
+                  title="chore(deps): update Compose dependencies" ;;
+                dependabot/gradle/android/androidx-media3-*)
+                  title="chore(deps): update Media3 dependencies" ;;
+                dependabot/github_actions/github-actions-*)
+                  title="ci(deps): GitHub Actions updates" ;;
+                *)
+                  return 0 ;;
+              esac
 
-            case "$head_ref" in
-              dependabot/cargo/cargo-minor-patch-*)
-                title="chore(deps): minor cargo dependency updates" ;;
-              dependabot/cargo/gpui-*)
-                title="chore(deps): update GPUI dependencies" ;;
-              dependabot/gradle/android/gradle-minor-patch-*)
-                title="chore(deps): minor gradle dependency updates" ;;
-              dependabot/gradle/android/android-gradle-plugin-*)
-                title="chore(deps): update Android Gradle Plugin" ;;
-              dependabot/gradle/android/kotlin-*)
-                title="chore(deps): update Kotlin plugins" ;;
-              dependabot/gradle/android/androidx-compose-*)
-                title="chore(deps): update Compose dependencies" ;;
-              dependabot/gradle/android/androidx-media3-*)
-                title="chore(deps): update Media3 dependencies" ;;
-              dependabot/github_actions/github-actions-*)
-                title="ci(deps): GitHub Actions updates" ;;
-              *)
-                return 0 ;;
-            esac
-
-            body="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" --jq '.body')"
-            if grep -qE '^Bumps the .* group .*with 1 update' <<<"$body"; then
-              bump="$(sed -nE 's/^Updates `([^`]+)` from ([^ ]+) to ([^ ]+).*/\1 \2 \3/p' <<<"$body" | head -n1)"
-              if [ -n "$bump" ]; then
-                read -r dep from_ver to_ver <<<"$bump"
-                title="${title%%:*}: bump $dep from $from_ver to $to_ver"
+              body="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" --jq '.body')"
+              if grep -qE '^Bumps the .* group .*with 1 update' <<<"$body"; then
+                bump="$(sed -nE 's/^Updates `([^`]+)` from ([^ ]+) to ([^ ]+).*/\1 \2 \3/p' <<<"$body" | head -n1)"
+                if [ -n "$bump" ]; then
+                  read -r dep from_ver to_ver <<<"$bump"
+                  title="${title%%:*}: bump $dep to $to_ver"
+                fi
               fi
+            elif [[ "$head_ref" == dependabot/* ]]; then
+              single_title="$(sed -E 's/ in \/[^ ]+$//' <<<"$current_title")"
+              if [[ "$single_title" =~ ^([^:]+):\ bump\ (.+)\ from\ .+\ to\ (.+)$ ]]; then
+                title="${BASH_REMATCH[1]}: bump ${BASH_REMATCH[2]} to ${BASH_REMATCH[3]}"
+              elif [[ "$single_title" =~ ^([^:]+):\ update\ (.+)\ requirement\ from\ .+\ to\ (.+)$ ]]; then
+                title="${BASH_REMATCH[1]}: update ${BASH_REMATCH[2]} requirement to ${BASH_REMATCH[3]}"
+              else
+                return 0
+              fi
+            else
+              return 0
             fi
 
             last_editor="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr_number/timeline" --paginate --slurp | jq -r '[.[] | .[] | select(.event == "renamed")] | last | .actor.login // empty')"
