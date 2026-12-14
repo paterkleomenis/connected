@@ -58,6 +58,8 @@ jobs:
 
               body="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" --jq '.body')"
               if grep -qE '^Bumps the .* group .*with 1 update' <<<"$body"; then
+                # Backticks are literal markdown in the PR body, not shell substitution.
+                # shellcheck disable=SC2016
                 bump="$(sed -nE 's/^Updates `([^`]+)` from [^ ]+ to ([^ ]+).*/\1 \2/p' <<<"$body" | head -n1)"
                 if [ -n "$bump" ]; then
                   read -r dep to_ver <<<"$bump"
@@ -65,7 +67,7 @@ jobs:
                 fi
               fi
             elif [[ "$head_ref" == dependabot/* ]]; then
-              single_title="$(sed -E 's/ in \/[^ ]+$//' <<<"$current_title")"
+              single_title="${current_title% in /*}"
               if [[ "$single_title" =~ ^([^:]+):\ bump\ (.+)\ from\ .+\ to\ (.+)$ ]]; then
                 title="${BASH_REMATCH[1]}: bump ${BASH_REMATCH[2]} to ${BASH_REMATCH[3]}"
               elif [[ "$single_title" =~ ^([^:]+):\ update\ (.+)\ requirement\ from\ .+\ to\ (.+)$ ]]; then
