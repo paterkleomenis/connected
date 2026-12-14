@@ -72,10 +72,11 @@ cargo run -p connected-desktop
 Requirements:
 
 - Rust **1.100+** (GPUI 0.3 uses `str::trim_prefix`, stabilised in 1.100).
-- Linux: a working Vulkan driver, plus the development packages listed in the
-  workspace CI (`clang cmake libfontconfig-dev libwayland-dev
-  libxkbcommon-x11-dev libx11-xcb-dev libvulkan1 ...`). macOS needs Xcode;
-  Windows needs the MSVC toolchain and CMake.
+- Linux: a working Vulkan driver (or GLES fallback), plus the development
+  packages installed by CI (`pkg-config libdbus-1-dev libfontconfig-dev
+  libfreetype-dev libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev`). At
+  runtime the app needs the Wayland client/cursor libraries, the Vulkan loader
+  and EGL/GLES. macOS needs Xcode; Windows needs the MSVC toolchain and CMake.
 - The app has its own single-instance lock and IPC socket. For an isolated
   demo (fresh identity, no network contention) run it with separate XDG roots:
 

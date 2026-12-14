@@ -11,12 +11,17 @@ Source2:        io.github.paterkleomenis.Connected.png
 Source3:        LICENSE-MIT
 Source4:        LICENSE-APACHE
 
-BuildRequires:  gcc
-
 Requires:       libxkbcommon
-Requires:       wayland
-Requires:       openssl
-Requires:       dbus
+Requires:       libxkbcommon-x11
+Requires:       libwayland-client
+Requires:       libwayland-cursor
+Requires:       libxcb
+Requires:       fontconfig
+Requires:       freetype
+Requires:       dbus-libs
+Requires:       vulkan-loader
+Requires:       libglvnd-egl
+Requires:       libglvnd-gles
 
 Provides:       connected-desktop = %{version}-%{release}
 Obsoletes:      connected-desktop < %{version}-%{release}

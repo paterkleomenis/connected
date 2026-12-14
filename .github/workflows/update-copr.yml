@@ -1,0 +1,57 @@
+name: Update COPR
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-copr
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Submit the current packaging/rpm recipe to COPR for the latest GitHub
+  # release without cutting a new release. Useful for packaging-only changes
+  # that should reach Fedora/COPR users before the next version bump.
+  # ---------------------------------------------------------------------------
+  update-copr:
+    name: Update COPR
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.x"
+
+      - name: Install COPR tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl rpm
+          pip install copr-cli
+
+      - name: Configure COPR credentials
+        env:
+          COPR_LOGIN: ${{ secrets.COPR_LOGIN }}
+          COPR_USERNAME: ${{ secrets.COPR_USERNAME }}
+          COPR_TOKEN: ${{ secrets.COPR_TOKEN }}
+        run: |
+          mkdir -p ~/.config
+          cat > ~/.config/copr << EOF
+          [copr-cli]
+          login = ${COPR_LOGIN}
+          username = ${COPR_USERNAME}
+          token = ${COPR_TOKEN}
+          copr_url = https://copr.fedorainfracloud.org
+          EOF
+          chmod 600 ~/.config/copr
+
+      - name: Update COPR package
+        run: |
+          chmod +x scripts/update-copr.sh
+          bash scripts/update-copr.sh --latest --push

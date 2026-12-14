@@ -185,16 +185,22 @@ if [[ "$OSTYPE" == "linux-gnu"* ]]; then
     MISSING_DEPS=()
 
     # Check for required libraries
-    if ! pkg-config --exists dbus-1 2>/dev/null; then
-        MISSING_DEPS+=("libdbus-1-dev")
-    fi
-
-    if ! pkg-config --exists alsa 2>/dev/null; then
-        MISSING_DEPS+=("libasound2-dev")
-    fi
-
-    if ! pkg-config --exists libudev 2>/dev/null; then
-        MISSING_DEPS+=("libudev-dev")
+    if ! command -v pkg-config &> /dev/null; then
+        MISSING_DEPS+=("pkg-config")
+    else
+        for pc in dbus-1 fontconfig freetype2 xkbcommon xkbcommon-x11 xcb; do
+            case "$pc" in
+                dbus-1) pkg="libdbus-1-dev" ;;
+                fontconfig) pkg="libfontconfig-dev" ;;
+                freetype2) pkg="libfreetype-dev" ;;
+                xkbcommon) pkg="libxkbcommon-dev" ;;
+                xkbcommon-x11) pkg="libxkbcommon-x11-dev" ;;
+                xcb) pkg="libxcb1-dev" ;;
+            esac
+            if ! pkg-config --exists "$pc" 2>/dev/null; then
+                MISSING_DEPS+=("$pkg")
+            fi
+        done
     fi
 
     if [ ${#MISSING_DEPS[@]} -ne 0 ]; then
@@ -202,9 +208,9 @@ if [[ "$OSTYPE" == "linux-gnu"* ]]; then
         if command -v apt-get &> /dev/null; then
             echo "   sudo apt-get install ${MISSING_DEPS[*]}"
         elif command -v pacman &> /dev/null; then
-            echo "   sudo pacman -S dbus alsa-lib systemd-libs"
+            echo "   sudo pacman -S pkgconf dbus fontconfig freetype2 libxkbcommon libxkbcommon-x11 libxcb"
         elif command -v dnf &> /dev/null; then
-            echo "   sudo dnf install dbus-devel alsa-lib-devel systemd-devel"
+            echo "   sudo dnf install pkgconf-pkg-config dbus-devel fontconfig-devel freetype-devel libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel"
         else
             echo "   (install: ${MISSING_DEPS[*]})"
         fi
