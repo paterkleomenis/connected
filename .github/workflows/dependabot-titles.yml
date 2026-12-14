@@ -32,7 +32,7 @@ jobs:
 
           retitle() {
             local pr_number="$1" head_ref="$2" current_title="$3"
-            local title last_editor
+            local title last_editor body bump dep from_ver to_ver
 
             # Group branch names end with Dependabot's 10-character group hash.
             # Single-dependency branches use the dependency name/version instead.
@@ -61,8 +61,17 @@ jobs:
                 return 0 ;;
             esac
 
+            body="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr_number" --jq '.body')"
+            if grep -qE '^Bumps the .* group .*with 1 update' <<<"$body"; then
+              bump="$(sed -nE 's/^Updates `([^`]+)` from ([^ ]+) to ([^ ]+).*/\1 \2 \3/p' <<<"$body" | head -n1)"
+              if [ -n "$bump" ]; then
+                read -r dep from_ver to_ver <<<"$bump"
+                title="${title%%:*}: bump $dep from $from_ver to $to_ver"
+              fi
+            fi
+
             last_editor="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr_number/timeline" --paginate --slurp | jq -r '[.[] | .[] | select(.event == "renamed")] | last | .actor.login // empty')"
-            if [ "$current_title" != "$title" ] && { [ -z "$last_editor" ] || [ "$last_editor" = "dependabot[bot]" ]; }; then
+            if [ "$current_title" != "$title" ] && { [ -z "$last_editor" ] || [ "$last_editor" = "dependabot[bot]" ] || [ "$last_editor" = "github-actions[bot]" ]; }; then
               gh pr edit "$pr_number" --repo "$GITHUB_REPOSITORY" --title "$title"
             fi
           }
