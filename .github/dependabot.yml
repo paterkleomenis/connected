@@ -1,0 +1,87 @@
+version: 2
+updates:
+  # Cargo dependencies
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "09:00"
+    labels:
+      - "dependencies"
+      - "rust"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      # GPUI framework crates update together.
+      gpui:
+        patterns:
+          - "gpui*"
+      cargo-minor-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "gpui*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Gradle dependencies
+  - package-ecosystem: "gradle"
+    directory: "/android"
+    schedule:
+      interval: "daily"
+      time: "09:00"
+    labels:
+      - "dependencies"
+      - "android"
+    commit-message:
+      prefix: "chore"
+      include: "scope"
+    groups:
+      # Android Gradle Plugins update together.
+      android-gradle-plugin:
+        patterns:
+          - "com.android.application"
+          - "com.android.library"
+      # Kotlin Android and Compose compiler plugins update together.
+      kotlin:
+        patterns:
+          - "org.jetbrains.kotlin*"
+      # Compose BOM and its managed artifacts update together.
+      androidx-compose:
+        patterns:
+          - "androidx.compose*"
+      # Media3 libraries update together.
+      androidx-media3:
+        patterns:
+          - "androidx.media3*"
+      gradle-minor-patch:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "com.android.application"
+          - "com.android.library"
+          - "org.jetbrains.kotlin*"
+          - "androidx.compose*"
+          - "androidx.media3*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # GitHub Actions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "daily"
+      time: "09:00"
+    labels:
+      - "dependencies"
+      - "ci"
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
