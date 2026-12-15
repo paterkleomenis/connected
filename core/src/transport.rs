@@ -897,9 +897,12 @@ impl QuicTransport {
             key_store: key_store.clone(),
         });
 
-        let mut server_crypto = rustls::ServerConfig::builder()
-            .with_client_cert_verifier(client_verifier)
-            .with_single_cert(vec![cert.clone()], key.into())?;
+        let mut server_crypto = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?
+        .with_client_cert_verifier(client_verifier)
+        .with_single_cert(vec![cert.clone()], key.into())?;
 
         server_crypto.alpn_protocols = vec![ALPN_PROTOCOL.to_vec()];
         // Security: Disable TLS 0-RTT early data to prevent replay attacks.
@@ -927,13 +930,16 @@ impl QuicTransport {
         let cert = ks.get_cert();
         let key = ks.get_key();
 
-        let mut client_crypto = rustls::ClientConfig::builder()
-            .dangerous()
-            .with_custom_certificate_verifier(Arc::new(PeerVerifier {
-                key_store: key_store.clone(),
-                allow_unknown,
-            }))
-            .with_client_auth_cert(vec![cert], key.into())?;
+        let mut client_crypto = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(PeerVerifier {
+            key_store: key_store.clone(),
+            allow_unknown,
+        }))
+        .with_client_auth_cert(vec![cert], key.into())?;
 
         client_crypto.alpn_protocols = vec![ALPN_PROTOCOL.to_vec()];
         // Security: disable 0-RTT early data to prevent replay attacks.
