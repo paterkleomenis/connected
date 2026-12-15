@@ -42,6 +42,12 @@ jobs:
           sudo apt-get install -y pkg-config libdbus-1-dev libfontconfig-dev libfreetype-dev \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
 
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+          components: rustfmt
+
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
@@ -57,115 +63,10 @@ jobs:
           key: pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}
 
       - name: Run pre-commit hooks
-        run: SKIP=fmt,clippy,check,test,typos,taplo-format pre-commit run --all-files --show-diff-on-failure
+        run: pre-commit run --all-files --show-diff-on-failure
 
   # -------------------------------------------------------------------------
-  # Job 2: Code Quality (formatting, linting, typos)
-  # -------------------------------------------------------------------------
-  quality:
-    name: Code Quality (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Linux
-            os: ubuntu-22.04
-            components: rustfmt clippy
-            targets:
-              - x86_64-unknown-linux-gnu
-              - x86_64-linux-android
-              - aarch64-linux-android
-              - armv7-linux-androideabi
-              - i686-linux-android
-
-          - name: Windows
-            os: windows-latest
-            components: clippy
-            targets:
-              - x86_64-pc-windows-msvc
-              - aarch64-pc-windows-msvc
-
-          - name: macOS
-            os: macos-26
-            components: clippy
-            targets:
-              - x86_64-apple-darwin
-              - aarch64-apple-darwin
-              - x86_64-apple-ios
-              - aarch64-apple-ios
-              - aarch64-apple-ios-sim
-
-    runs-on: ${{ matrix.os }}
-    if: github.event_name != 'schedule'
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install system dependencies
-        if: matrix.name == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y pkg-config libdbus-1-dev libfontconfig-dev libfreetype-dev \
-            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: stable
-          components: ${{ matrix.components }}
-          targets: ${{ join(matrix.targets, ',') }}
-
-      - name: Cache Rust dependencies
-        id: rust-cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: quality-${{ matrix.name }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Install cargo tools
-        if: matrix.name == 'Linux'
-        run: cargo install typos-cli taplo-cli cargo-ndk --locked
-
-      - name: Check formatting
-        if: matrix.name == 'Linux'
-        run: cargo fmt -- --check
-
-      - name: Check TOML formatting
-        if: matrix.name == 'Linux'
-        run: taplo fmt --check
-
-      - name: Lint with Clippy
-        shell: bash
-        run: |
-          for target in ${{ join(matrix.targets, ' ') }}; do
-            echo "::group::clippy ($target)"
-            case "$target" in
-              *android*)
-                cargo ndk -t "$target" clippy -p connected-core -p connected-ffi -- -D warnings
-                ;;
-              *apple-ios*)
-                cargo clippy -p connected-core -p connected-ffi --target "$target" -- -D warnings
-                ;;
-              *)
-                cargo clippy -p connected-core -p connected-desktop -p connected-ffi --target "$target" -- -D warnings
-                ;;
-            esac
-            echo "::endgroup::"
-          done
-
-      - name: Check typos
-        if: matrix.name == 'Linux'
-        run: typos
-
-      - name: Prune superseded Rust cache
-        shell: bash
-        continue-on-error: true
-        if: success() && github.ref == 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
-        run: bash scripts/prune-superseded-caches.sh "v0-rust-quality-${{ matrix.name }}"
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-  # -------------------------------------------------------------------------
-  # Job 3: Security Audit
+  # Job 2: Security Audit
   # -------------------------------------------------------------------------
   security:
     name: Security Audit
@@ -211,11 +112,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   # -------------------------------------------------------------------------
-  # Job 4: Linux Build
+  # Job 3: Linux Build
   # -------------------------------------------------------------------------
   build-linux:
     name: Linux Build (${{ matrix.arch }})
-    needs: [pre-commit, quality, security]
+    needs: [pre-commit, security]
     if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
@@ -226,6 +127,9 @@ jobs:
           - arch: aarch64
             runner: ubuntu-22.04-arm
     runs-on: ${{ matrix.runner }}
+    env:
+      RUSTC_WORKSPACE_WRAPPER: clippy-driver
+      CLIPPY_ARGS: -Dwarnings
     steps:
       - uses: actions/checkout@v7
 
@@ -233,6 +137,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
+          components: clippy
 
       - name: Cache Rust dependencies
         id: rust-cache
@@ -271,11 +176,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   # -------------------------------------------------------------------------
-  # Job 5: AppImage Build
+  # Job 4: AppImage Build
   # -------------------------------------------------------------------------
   build-appimage:
     name: AppImage Build (${{ matrix.arch }})
-    needs: [pre-commit, quality, security]
+    needs: [pre-commit, security]
     if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
@@ -290,6 +195,9 @@ jobs:
             artifact: connected-appimage-aarch64
             build-args: "--arch aarch64"
     runs-on: ${{ matrix.runner }}
+    env:
+      RUSTC_WORKSPACE_WRAPPER: clippy-driver
+      CLIPPY_ARGS: -Dwarnings
     steps:
       - uses: actions/checkout@v7
 
@@ -297,6 +205,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
+          components: clippy
 
       - name: Cache Rust dependencies
         id: rust-cache
@@ -334,11 +243,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   # -------------------------------------------------------------------------
-  # Job 6: Flatpak Build
+  # Job 5: Flatpak Build
   # -------------------------------------------------------------------------
   build-flatpak:
     name: Flatpak Build (${{ matrix.arch }})
-    needs: [pre-commit, quality, security]
+    needs: [pre-commit, security]
     if: github.event_name != 'schedule'
     strategy:
       fail-fast: false
@@ -371,13 +280,16 @@ jobs:
           arch: ${{ matrix.arch }}
 
   # -------------------------------------------------------------------------
-  # Job 7: Windows Build
+  # Job 6: Windows Build
   # -------------------------------------------------------------------------
   build-windows:
     name: Windows Build (${{ matrix.arch }})
     runs-on: windows-latest
-    needs: [pre-commit, quality, security]
+    needs: [pre-commit, security]
     if: github.event_name != 'schedule'
+    env:
+      RUSTC_WORKSPACE_WRAPPER: clippy-driver
+      CLIPPY_ARGS: -Dwarnings
     strategy:
       fail-fast: false
       matrix:
@@ -393,6 +305,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
+          components: clippy
           targets: ${{ matrix.target }}
 
       - name: Configure ARM64 Windows C toolchain
@@ -480,7 +393,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   # -------------------------------------------------------------------------
-  # Job 8: Bundle Windows MSIX
+  # Job 7: Bundle Windows MSIX
   # -------------------------------------------------------------------------
   bundle-windows-msix:
     name: Bundle Windows MSIX
@@ -531,13 +444,16 @@ jobs:
           archive: false
 
   # -------------------------------------------------------------------------
-  # Job 9: macOS Build
+  # Job 8: macOS Build
   # -------------------------------------------------------------------------
   build-macos:
     name: macOS Build
     runs-on: macos-26
-    needs: [pre-commit, quality, security]
+    needs: [pre-commit, security]
     if: github.event_name != 'schedule'
+    env:
+      RUSTC_WORKSPACE_WRAPPER: clippy-driver
+      CLIPPY_ARGS: -Dwarnings
     steps:
       - uses: actions/checkout@v7
 
@@ -545,6 +461,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
+          components: clippy
           targets: aarch64-apple-darwin, x86_64-apple-darwin
 
       - name: Cache Rust dependencies
@@ -584,12 +501,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   # -------------------------------------------------------------------------
-  # Job 10: Build Android App
+  # Job 9: Build Android App
   # -------------------------------------------------------------------------
   build-android:
     name: Android Build
     runs-on: ubuntu-22.04
-    needs: [pre-commit, quality, security]
+    needs: [pre-commit, security]
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v7
@@ -604,6 +521,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
+          components: clippy
           targets: aarch64-linux-android, armv7-linux-androideabi, x86_64-linux-android, i686-linux-android
 
       - name: Cache Rust dependencies
@@ -623,6 +541,9 @@ jobs:
 
       - name: Build with Gradle
         uses: burrunan/gradle-cache-action@v3
+        env:
+          RUSTC_WORKSPACE_WRAPPER: clippy-driver
+          CLIPPY_ARGS: -Dwarnings
         with:
           job-id: android-debug
           build-root-directory: android
@@ -651,15 +572,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
 
   # -------------------------------------------------------------------------
-  # Job 11: Build iOS IPA
+  # Job 10: Build iOS IPA
   # -------------------------------------------------------------------------
   build-ios:
     name: iOS Build
     runs-on: macos-26
-    needs: [pre-commit, quality, security]
+    needs: [pre-commit, security]
     if: github.event_name != 'schedule'
     env:
       IOS_BUILD_NUMBER: ${{ vars.IOS_BUILD_NUMBER }}
+      RUSTC_WORKSPACE_WRAPPER: clippy-driver
+      CLIPPY_ARGS: -Dwarnings
     steps:
       - uses: actions/checkout@v7
 
@@ -667,6 +590,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
+          components: clippy
           targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
 
       - name: Cache Rust dependencies

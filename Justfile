@@ -8,6 +8,11 @@ set windows-shell := ["cmd.exe", "/c"]
 
 set dotenv-load := true
 
+# Run Clippy as part of normal Cargo builds (matching CI) rather than as a
+# separate check-only pass. The produced binaries are regular rustc outputs.
+export RUSTC_WORKSPACE_WRAPPER := "clippy-driver"
+export CLIPPY_ARGS := "-Dwarnings"
+
 # Default recipe shows available commands
 [private]
 default:
@@ -26,11 +31,10 @@ fmt:
     taplo fmt
     @echo "✅ Formatting complete"
 
-# Run all linters (fast)
-[doc("Run all linters (fast - no build)")]
+# Run formatting and spelling checks (fast)
+[doc("Run formatting, TOML, and typo checks (fast - no build)")]
 lint:
     cargo fmt -- --check
-    cargo clippy -- -D warnings
     typos
     taplo fmt --check
     @echo "✅ All checks passed"
@@ -76,7 +80,7 @@ pre-commit:
 # Full CI simulation (matches GitHub Actions CI)
 [doc("Full CI simulation (slow)")]
 ci:
-    @echo "=== Pre-commit Hooks & Code Quality ==="
+    @echo "=== Pre-commit Hooks ==="
     just pre-commit
     @echo ""
     @echo "=== Security Audit ==="

@@ -36,20 +36,6 @@ repos:
         types: [rust]
         pass_filenames: false
 
-      - id: clippy
-        name: cargo clippy
-        entry: cargo clippy -- -D warnings
-        language: system
-        types: [rust]
-        pass_filenames: false
-
-      - id: check
-        name: cargo check
-        entry: cargo check
-        language: system
-        types: [rust]
-        pass_filenames: false
-
       - id: test
         name: cargo test
         entry: cargo test

@@ -5,7 +5,7 @@
 # action's post step saves the replacement entry. Deleting the previous entry
 # first means a cache miss does not temporarily double that job's cache
 # footprint, which is what otherwise pushes the repository over the 10 GB
-# limit and makes GitHub evict unrelated caches (quality, security, ...).
+# limit and makes GitHub evict unrelated caches (security, ...).
 #
 # Only entries created before the current workflow run started are removed, so
 # a cache saved concurrently by another run is never touched.
