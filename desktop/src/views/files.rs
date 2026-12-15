@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use crate::app::{App, FileEntriesKey};
-use crate::components::controls::format_bytes;
+use crate::components::controls::{ButtonStyle, ButtonVariant, button, format_bytes};
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
 use crate::state::{self, LockOrRecover};
@@ -230,8 +230,30 @@ impl App {
                         .border_color(theme.border)
                         .child(icon(IconName::Searching, 14.0, theme.text_tertiary))
                         .child(div().flex_1().child(self.file_search_input.clone()))
-                        .child(sort_button(theme, self.file_sort, cx))
-                        .child(sort_direction_button(theme, self.file_sort_asc, cx))
+                        .child(
+                            button(
+                                theme,
+                                "files-sort",
+                                self.file_sort.label(),
+                                ButtonStyle::secondary_small(theme).padding_x(9.0),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.file_sort = this.file_sort.next();
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            button(
+                                theme,
+                                "files-sort-direction",
+                                if self.file_sort_asc { "↑" } else { "↓" },
+                                ButtonStyle::secondary_small(theme).padding_x(8.0),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.file_sort_asc = !this.file_sort_asc;
+                                cx.notify();
+                            })),
+                        )
                         .child(hidden_toggle(theme, self.show_hidden_files, cx)),
                 )
                 .when(!selected_entries.is_empty(), |d| {
@@ -411,10 +433,14 @@ fn file_row(
         )
         .when(!is_dir && download_endpoint.is_some(), |d| {
             d.child(
-                icon_square(
+                button(
                     theme,
                     format!("download-{}", entry.path),
-                    IconName::Download,
+                    "",
+                    ButtonStyle::secondary_icon(theme)
+                        .width(28.0)
+                        .height(28.0)
+                        .icon(IconName::Download),
                 )
                 .on_click(cx.listener(move |_this, _, _, cx| {
                     cx.stop_propagation();
@@ -465,26 +491,27 @@ fn browser_header(
         .border_1()
         .border_color(theme.border)
         .child(
-            div()
-                .id("files-back")
-                .h(px(36.0))
-                .px(px(14.0))
-                .flex()
-                .items_center()
-                .gap(px(7.0))
-                .rounded(px(8.0))
-                .bg(theme.bg_tertiary)
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(theme.text_sm))
-                .text_color(theme.text_primary)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg_hover))
-                .child(icon(IconName::Back, 14.0, theme.text_primary))
-                .child("Back")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.open_remote_path(parent.clone(), cx);
-                })),
+            button(
+                theme,
+                "files-back",
+                "Back",
+                ButtonStyle::new(theme, ButtonVariant::Secondary)
+                    .height(36.0)
+                    .padding_x(14.0)
+                    .gap(7.0)
+                    .radius(8.0)
+                    .background(theme.bg_tertiary)
+                    .foreground(theme.text_primary)
+                    .font_size(theme.text_sm)
+                    .font_weight(FontWeight::NORMAL)
+                    .icon(IconName::Back)
+                    .icon_size(14.0)
+                    .hover_background(theme.bg_hover)
+                    .no_active(),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.open_remote_path(parent.clone(), cx);
+            })),
         )
         .child(
             div()
@@ -510,20 +537,16 @@ fn browser_header(
                 .child(path.to_string()),
         )
         .child(
-            div()
-                .id("files-refresh")
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(36.0))
-                .rounded(px(8.0))
-                .bg(theme.bg_tertiary)
-                .border_1()
-                .border_color(theme.border)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg_hover))
-                .child(icon(IconName::Refresh, 14.0, theme.text_secondary))
-                .on_click(cx.listener(|this, _, _, cx| this.refresh_remote_files(cx))),
+            button(
+                theme,
+                "files-refresh",
+                "",
+                ButtonStyle::secondary_icon(theme)
+                    .width(36.0)
+                    .height(36.0)
+                    .icon(IconName::Refresh),
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.refresh_remote_files(cx))),
         )
         .into_any_element()
 }
@@ -551,22 +574,6 @@ fn empty_state(theme: &Theme, icon_name: IconName, title: &str, hint: &str) -> A
                 .child(hint.to_string()),
         )
         .into_any_element()
-}
-
-fn icon_square(theme: &Theme, id: String, icon_name: IconName) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(28.0))
-        .rounded(px(8.0))
-        .bg(theme.bg_tertiary)
-        .border_1()
-        .border_color(theme.border)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.bg_hover))
-        .child(icon(icon_name, 14.0, theme.text_secondary))
 }
 
 impl App {
@@ -731,60 +738,6 @@ fn checkbox(theme: &Theme, id: String, checked: bool) -> Stateful<gpui::Div> {
         })
 }
 
-fn sort_button(
-    theme: &Theme,
-    sort: crate::app::FileSort,
-    cx: &mut Context<'_, App>,
-) -> Stateful<gpui::Div> {
-    div()
-        .id("files-sort")
-        .h(px(26.0))
-        .px(px(9.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(7.0))
-        .bg(theme.bg_tertiary)
-        .border_1()
-        .border_color(theme.border)
-        .text_size(px(theme.text_xs))
-        .text_color(theme.text_secondary)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.bg_hover))
-        .child(sort.label())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.file_sort = this.file_sort.next();
-            cx.notify();
-        }))
-}
-
-fn sort_direction_button(
-    theme: &Theme,
-    asc: bool,
-    cx: &mut Context<'_, App>,
-) -> Stateful<gpui::Div> {
-    div()
-        .id("files-sort-direction")
-        .h(px(26.0))
-        .px(px(8.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(7.0))
-        .bg(theme.bg_tertiary)
-        .border_1()
-        .border_color(theme.border)
-        .text_size(px(theme.text_xs))
-        .text_color(theme.text_secondary)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.bg_hover))
-        .child(if asc { "↑" } else { "↓" })
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.file_sort_asc = !this.file_sort_asc;
-            cx.notify();
-        }))
-}
-
 fn selection_bar(
     theme: &Theme,
     entries: &[FsEntry],
@@ -814,50 +767,38 @@ fn selection_bar(
                 .child(format!("{count} selected")),
         )
         .child(
-            div()
-                .id("files-download-selected")
-                .h(px(26.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .rounded(px(7.0))
-                .bg(theme.accent)
-                .text_size(px(theme.text_xs))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.bg_primary)
-                .cursor_pointer()
-                .hover(|style| style.opacity(0.85))
-                .child("Download")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some((ip, port)) = endpoint.clone() {
-                        state::send_action(AppAction::DownloadEntries {
-                            ip,
-                            port,
-                            entries: download_entries.clone(),
-                        });
-                        this.file_selected.clear();
-                        cx.notify();
-                    }
-                })),
-        )
-        .child(
-            div()
-                .id("files-clear-selection")
-                .h(px(26.0))
-                .px(px(10.0))
-                .flex()
-                .items_center()
-                .rounded(px(7.0))
-                .bg(theme.bg_tertiary)
-                .text_size(px(theme.text_xs))
-                .text_color(theme.text_secondary)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg_hover))
-                .child("Clear")
-                .on_click(cx.listener(|this, _, _, cx| {
+            button(
+                theme,
+                "files-download-selected",
+                "Download",
+                ButtonStyle::primary_action(theme)
+                    .height(26.0)
+                    .padding_x(10.0)
+                    .radius(7.0),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some((ip, port)) = endpoint.clone() {
+                    state::send_action(AppAction::DownloadEntries {
+                        ip,
+                        port,
+                        entries: download_entries.clone(),
+                    });
                     this.file_selected.clear();
                     cx.notify();
-                })),
+                }
+            })),
+        )
+        .child(
+            button(
+                theme,
+                "files-clear-selection",
+                "Clear",
+                ButtonStyle::secondary_small(theme).no_border(),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.file_selected.clear();
+                cx.notify();
+            })),
         )
 }
 

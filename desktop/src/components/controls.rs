@@ -8,111 +8,351 @@ pub enum ButtonVariant {
     Primary,
     Secondary,
     Ghost,
-    //Pending button refactor.
-    #[allow(dead_code)]
     Danger,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonIcon {
+    Named(IconName),
+    #[cfg(not(target_os = "macos"))]
+    Svg(&'static [u8]),
+}
+
+impl From<IconName> for ButtonIcon {
+    fn from(name: IconName) -> Self {
+        Self::Named(name)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ButtonStyle {
+    pub background: gpui::Hsla,
+    pub foreground: gpui::Hsla,
+    pub border: Option<gpui::Hsla>,
+    pub hover_background: Option<gpui::Hsla>,
+    pub hover_opacity: Option<f32>,
+    pub active_opacity: Option<f32>,
+    pub width: Option<f32>,
+    pub height: f32,
+    pub padding_x: f32,
+    pub radius: f32,
+    pub font_size: f32,
+    pub font_weight: FontWeight,
+    pub icon: Option<ButtonIcon>,
+    pub icon_color: Option<gpui::Hsla>,
+    pub icon_size: f32,
+    pub gap: f32,
+    pub cursor_pointer: bool,
+}
+
+impl ButtonStyle {
+    pub fn new(theme: &Theme, variant: ButtonVariant) -> Self {
+        let (background, foreground, border, font_weight) = match variant {
+            ButtonVariant::Primary => (
+                theme.accent.into(),
+                theme.bg_primary.into(),
+                Some(theme.accent.into()),
+                FontWeight::SEMIBOLD,
+            ),
+            ButtonVariant::Secondary => (
+                theme.bg_tertiary.into(),
+                theme.text_primary.into(),
+                Some(theme.border),
+                FontWeight::MEDIUM,
+            ),
+            ButtonVariant::Ghost => (
+                gpui::transparent_black(),
+                theme.text_secondary.into(),
+                Some(theme.border_light),
+                FontWeight::MEDIUM,
+            ),
+            ButtonVariant::Danger => (
+                theme.error_light,
+                theme.error.into(),
+                Some(theme.error.opacity(0.35).into()),
+                FontWeight::SEMIBOLD,
+            ),
+        };
+        Self {
+            background,
+            foreground,
+            border,
+            hover_background: None,
+            hover_opacity: Some(0.85),
+            active_opacity: Some(0.7),
+            width: None,
+            height: 40.0,
+            padding_x: 20.0,
+            radius: 12.0,
+            font_size: theme.text_sm,
+            font_weight,
+            icon: None,
+            icon_color: None,
+            icon_size: 16.0,
+            gap: 8.0,
+            cursor_pointer: true,
+        }
+    }
+
+    pub fn primary_action(theme: &Theme) -> Self {
+        Self::new(theme, ButtonVariant::Primary)
+            .height(30.0)
+            .padding_x(14.0)
+            .radius(8.0)
+            .no_border()
+            .font_size(theme.text_xs)
+            .font_weight(FontWeight::MEDIUM)
+            .no_active()
+    }
+
+    pub fn danger_action(theme: &Theme) -> Self {
+        Self::new(theme, ButtonVariant::Danger)
+            .height(30.0)
+            .padding_x(14.0)
+            .radius(8.0)
+            .border(theme.error.opacity(0.4))
+            .font_size(theme.text_xs)
+            .font_weight(FontWeight::MEDIUM)
+            .hover_background(theme.error.opacity(0.28))
+            .no_active()
+    }
+
+    pub fn secondary_icon(theme: &Theme) -> Self {
+        Self::new(theme, ButtonVariant::Secondary)
+            .width(32.0)
+            .height(32.0)
+            .padding_x(0.0)
+            .gap(0.0)
+            .radius(8.0)
+            .background(theme.bg_tertiary)
+            .foreground(theme.text_secondary)
+            .icon_size(14.0)
+            .hover_background(theme.bg_hover)
+            .no_active()
+    }
+
+    pub fn tertiary_action(theme: &Theme) -> Self {
+        Self::new(theme, ButtonVariant::Secondary)
+            .height(36.0)
+            .padding_x(14.0)
+            .gap(8.0)
+            .radius(theme.radius_md)
+            .background(theme.bg_tertiary)
+            .foreground(theme.text_primary)
+            .font_size(theme.text_sm)
+            .font_weight(FontWeight::MEDIUM)
+            .no_border()
+            .icon_size(14.0)
+            .hover_background(theme.accent_light)
+            .active_opacity(0.85)
+    }
+
+    pub fn secondary_flat(theme: &Theme) -> Self {
+        Self::new(theme, ButtonVariant::Secondary)
+            .height(32.0)
+            .padding_x(14.0)
+            .radius(8.0)
+            .background(theme.bg_tertiary)
+            .foreground(theme.text_primary)
+            .font_size(theme.text_sm)
+            .font_weight(FontWeight::NORMAL)
+            .no_border()
+            .no_hover()
+            .no_active()
+    }
+
+    pub fn secondary_small(theme: &Theme) -> Self {
+        Self::new(theme, ButtonVariant::Secondary)
+            .height(26.0)
+            .padding_x(10.0)
+            .radius(7.0)
+            .background(theme.bg_tertiary)
+            .foreground(theme.text_secondary)
+            .font_size(theme.text_xs)
+            .font_weight(FontWeight::NORMAL)
+            .hover_background(theme.bg_hover)
+            .no_active()
+    }
+
+    pub fn background(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.background = color.into();
+        self
+    }
+
+    pub fn foreground(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.foreground = color.into();
+        self
+    }
+
+    pub fn border(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.border = Some(color.into());
+        self
+    }
+
+    pub fn no_border(mut self) -> Self {
+        self.border = None;
+        self
+    }
+
+    pub fn hover_background(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.hover_background = Some(color.into());
+        self
+    }
+
+    pub fn hover_opacity(mut self, opacity: f32) -> Self {
+        self.hover_background = None;
+        self.hover_opacity = Some(opacity);
+        self
+    }
+
+    pub fn no_hover(mut self) -> Self {
+        self.hover_background = None;
+        self.hover_opacity = None;
+        self
+    }
+
+    pub fn active_opacity(mut self, opacity: f32) -> Self {
+        self.active_opacity = Some(opacity);
+        self
+    }
+
+    pub fn no_active(mut self) -> Self {
+        self.active_opacity = None;
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    pub fn padding_x(mut self, padding_x: f32) -> Self {
+        self.padding_x = padding_x;
+        self
+    }
+
+    pub fn radius(mut self, radius: f32) -> Self {
+        self.radius = radius;
+        self
+    }
+
+    pub fn font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
+        self
+    }
+
+    pub fn font_weight(mut self, font_weight: FontWeight) -> Self {
+        self.font_weight = font_weight;
+        self
+    }
+
+    pub fn icon(mut self, icon: impl Into<ButtonIcon>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn icon_color(mut self, color: impl Into<gpui::Hsla>) -> Self {
+        self.icon_color = Some(color.into());
+        self
+    }
+
+    pub fn icon_size(mut self, icon_size: f32) -> Self {
+        self.icon_size = icon_size;
+        self
+    }
+
+    pub fn gap(mut self, gap: f32) -> Self {
+        self.gap = gap;
+        self
+    }
+
+    pub fn cursor_pointer(mut self, cursor_pointer: bool) -> Self {
+        self.cursor_pointer = cursor_pointer;
+        self
+    }
+}
+
+pub enum ButtonSpec {
+    Variant(ButtonVariant),
+    Style(ButtonStyle),
+}
+
+impl From<ButtonVariant> for ButtonSpec {
+    fn from(variant: ButtonVariant) -> Self {
+        Self::Variant(variant)
+    }
+}
+
+impl From<ButtonStyle> for ButtonSpec {
+    fn from(style: ButtonStyle) -> Self {
+        Self::Style(style)
+    }
 }
 
 pub fn button(
     theme: &Theme,
     id: impl Into<ElementId>,
     label: impl Into<gpui::SharedString>,
-    variant: ButtonVariant,
+    spec: impl Into<ButtonSpec>,
 ) -> Stateful<gpui::Div> {
-    let label = label.into();
-
-    let (background, foreground, border): (gpui::Hsla, gpui::Hsla, gpui::Hsla) = match variant {
-        ButtonVariant::Primary => (
-            theme.accent.into(),
-            theme.bg_primary.into(),
-            theme.accent.into(),
-        ),
-        ButtonVariant::Secondary => (
-            theme.bg_tertiary.into(),
-            theme.text_primary.into(),
-            theme.border,
-        ),
-        ButtonVariant::Ghost => (
-            gpui::transparent_black(),
-            theme.text_secondary.into(),
-            theme.border_light,
-        ),
-        ButtonVariant::Danger => (
-            theme.error_light,
-            theme.error.into(),
-            theme.error.opacity(0.35).into(),
-        ),
+    let spec = spec.into();
+    let style = match spec {
+        ButtonSpec::Variant(variant) => ButtonStyle::new(theme, variant),
+        ButtonSpec::Style(style) => style,
     };
+    let label = label.into();
+    let hover_opacity = style
+        .hover_opacity
+        .filter(|_| style.hover_background.is_none());
+    let icon_color = style.icon_color.unwrap_or(style.foreground);
 
     div()
         .id(id)
-        .h(px(40.0))
-        .px(px(20.0))
+        .h(px(style.height))
+        .px(px(style.padding_x))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(12.0))
-        .bg(background)
-        .border_1()
-        .border_color(border)
-        .text_size(px(theme.text_sm))
-        .font_weight(
-            if matches!(variant, ButtonVariant::Primary | ButtonVariant::Danger) {
-                FontWeight::SEMIBOLD
-            } else {
-                FontWeight::MEDIUM
-            },
-        )
-        .text_color(foreground)
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.85))
-        .active(|style| style.opacity(0.7))
-        .child(label)
-}
-
-//Pending button refactor.
-#[allow(dead_code)]
-pub fn icon_button(
-    theme: &Theme,
-    id: impl Into<ElementId>,
-    name: IconName,
-    label: &'static str,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(30.0))
-        .px(px(9.0))
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        .rounded(px(8.0))
-        .bg(theme.bg_tertiary)
-        .text_size(px(12.0))
-        .text_color(theme.text_secondary)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.bg_hover).text_color(theme.text_primary))
-        .active(|style| style.opacity(0.75))
-        .child(icon(name, 14.0, theme.text_secondary))
-        .child(label)
-}
-
-pub fn round_icon_button(
-    theme: &Theme,
-    id: impl Into<ElementId>,
-    name: IconName,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(32.0))
-        .rounded(px(999.0))
-        .bg(theme.bg_tertiary)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.bg_hover))
-        .active(|style| style.opacity(0.75))
-        .child(icon(name, 14.0, theme.text_secondary))
+        .gap(px(style.gap))
+        .rounded(px(style.radius))
+        .bg(style.background)
+        .text_size(px(style.font_size))
+        .font_weight(style.font_weight)
+        .text_color(style.foreground)
+        .when_some(style.width, |el, width| el.w(px(width)))
+        .when_some(style.border, |el, border| {
+            el.border_1().border_color(border)
+        })
+        .when(style.cursor_pointer, |el| el.cursor_pointer())
+        .when_some(style.hover_background, |el, background| {
+            el.hover(move |s| s.bg(background))
+        })
+        .when_some(hover_opacity, |el, opacity| {
+            el.hover(move |s| s.opacity(opacity))
+        })
+        .when_some(style.active_opacity, |el, opacity| {
+            el.active(move |s| s.opacity(opacity))
+        })
+        .when_some(style.icon, |el, icon_spec| {
+            let icon_element = match icon_spec {
+                ButtonIcon::Named(name) => {
+                    icon(name, style.icon_size, icon_color).into_any_element()
+                }
+                #[cfg(not(target_os = "macos"))]
+                ButtonIcon::Svg(data) => gpui::svg()
+                    .data(data)
+                    .size(px(style.icon_size))
+                    .text_color(icon_color)
+                    .into_any_element(),
+            };
+            el.child(icon_element)
+        })
+        .when(!label.is_empty(), |el| el.child(label))
 }
 
 pub fn toggle(theme: &Theme, id: impl Into<ElementId>, on: bool) -> Stateful<gpui::Div> {

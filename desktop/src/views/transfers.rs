@@ -1,7 +1,7 @@
-use gpui::{AnyElement, Context, FontWeight, IntoElement, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, div, prelude::*, px};
 
 use crate::app::App;
-use crate::components::controls::{format_bytes, progress_bar, round_icon_button};
+use crate::components::controls::{ButtonStyle, ButtonVariant, button, format_bytes, progress_bar};
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
 use crate::state::{self, FileTransferRequest, LockOrRecover, TransferStatus};
@@ -82,22 +82,38 @@ impl App {
                             .flex()
                             .items_center()
                             .gap(px(8.0))
-                            .child(primary_button(theme, "bar-accept", "Accept").on_click(
-                                cx.listener(move |_this, _, _, cx| {
-                                    state::send_action(AppAction::AcceptFileTransfer {
-                                        transfer_id: accept_id.clone(),
-                                    });
-                                    cx.notify();
-                                }),
-                            ))
-                            .child(danger_button(theme, "bar-reject", "Reject").on_click(
-                                cx.listener(move |_this, _, _, cx| {
-                                    state::send_action(AppAction::RejectFileTransfer {
-                                        transfer_id: reject_id.clone(),
-                                    });
-                                    cx.notify();
-                                }),
-                            ))
+                            .child(
+                                button(
+                                    theme,
+                                    "bar-accept",
+                                    "Accept",
+                                    ButtonStyle::primary_action(theme),
+                                )
+                                .on_click(cx.listener(
+                                    move |_this, _, _, cx| {
+                                        state::send_action(AppAction::AcceptFileTransfer {
+                                            transfer_id: accept_id.clone(),
+                                        });
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                button(
+                                    theme,
+                                    "bar-reject",
+                                    "Reject",
+                                    ButtonStyle::danger_action(theme),
+                                )
+                                .on_click(cx.listener(
+                                    move |_this, _, _, cx| {
+                                        state::send_action(AppAction::RejectFileTransfer {
+                                            transfer_id: reject_id.clone(),
+                                        });
+                                        cx.notify();
+                                    },
+                                )),
+                            )
                             .into_any_element(),
                     ),
                 )
@@ -108,7 +124,19 @@ impl App {
                 Some(format!("Starting {filename}")),
                 Some("Preparing transfer…".to_string()),
                 0.0,
-                Some(cancel_button(theme, "bar-cancel", cx)),
+                Some(
+                    button(
+                        theme,
+                        "bar-cancel",
+                        "Cancel",
+                        ButtonStyle::danger_action(theme),
+                    )
+                    .on_click(cx.listener(|_this, _, _, cx| {
+                        state::send_action(AppAction::CancelFileTransfer);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                ),
             )
             .into_any_element(),
             TransferStatus::InProgress { filename, percent } => transfer_shell(
@@ -116,7 +144,19 @@ impl App {
                 Some(filename.clone()),
                 Some(format!("{percent:.0}%")),
                 percent,
-                Some(cancel_button(theme, "bar-cancel", cx)),
+                Some(
+                    button(
+                        theme,
+                        "bar-cancel",
+                        "Cancel",
+                        ButtonStyle::danger_action(theme),
+                    )
+                    .on_click(cx.listener(|_this, _, _, cx| {
+                        state::send_action(AppAction::CancelFileTransfer);
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+                ),
             )
             .into_any_element(),
         }
@@ -193,11 +233,13 @@ impl App {
                             ),
                     )
                     .child(
-                        modal_action(
+                        button(
                             theme,
                             format!("transfer-reject-{}", request.id),
                             "Reject",
-                            false,
+                            ButtonStyle::danger_action(theme)
+                                .padding_x(12.0)
+                                .hover_opacity(0.85),
                         )
                         .on_click(cx.listener(move |_this, _, _, cx| {
                             state::send_action(AppAction::RejectFileTransfer {
@@ -207,11 +249,13 @@ impl App {
                         })),
                     )
                     .child(
-                        modal_action(
+                        button(
                             theme,
                             format!("transfer-accept-{}", request.id),
                             "Accept",
-                            true,
+                            ButtonStyle::primary_action(theme)
+                                .padding_x(12.0)
+                                .border(theme.accent),
                         )
                         .on_click(cx.listener(move |_this, _, _, cx| {
                             state::send_action(AppAction::AcceptFileTransfer {
@@ -275,11 +319,13 @@ impl App {
                                         .items_center()
                                         .gap(px(8.0))
                                         .child(
-                                            modal_action(
+                                            button(
                                                 theme,
                                                 "transfer-reject-all".to_string(),
                                                 "Reject All",
-                                                false,
+                                                ButtonStyle::danger_action(theme)
+                                                    .padding_x(12.0)
+                                                    .hover_opacity(0.85),
                                             )
                                             .on_click(
                                                 cx.listener(move |_this, _, _, cx| {
@@ -295,11 +341,13 @@ impl App {
                                             ),
                                         )
                                         .child(
-                                            modal_action(
+                                            button(
                                                 theme,
                                                 "transfer-accept-all".to_string(),
                                                 "Accept All",
-                                                true,
+                                                ButtonStyle::primary_action(theme)
+                                                    .padding_x(12.0)
+                                                    .border(theme.accent),
                                             )
                                             .on_click(
                                                 cx.listener(move |_this, _, _, cx| {
@@ -329,43 +377,6 @@ impl App {
             )
             .into_any_element()
     }
-}
-
-fn modal_action(
-    theme: &Theme,
-    id: String,
-    label: &'static str,
-    primary: bool,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(30.0))
-        .px(px(12.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.0))
-        .bg(if primary {
-            gpui::Hsla::from(theme.accent)
-        } else {
-            theme.error_light
-        })
-        .border_1()
-        .border_color(if primary {
-            theme.accent
-        } else {
-            theme.error.opacity(0.4)
-        })
-        .text_size(px(theme.text_xs))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if primary {
-            theme.bg_primary
-        } else {
-            theme.error
-        })
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.85))
-        .child(label)
 }
 
 fn transfer_status_card(
@@ -539,12 +550,20 @@ fn progress_status_card(
                         .child(stats.to_string()),
                 )
                 .child(
-                    round_icon_button(theme, "status-cancel", IconName::Close).on_click(
-                        cx.listener(|_this, _, _, cx| {
-                            state::send_action(AppAction::CancelFileTransfer);
-                            cx.notify();
-                        }),
-                    ),
+                    button(
+                        theme,
+                        "status-cancel",
+                        "",
+                        ButtonStyle::secondary_icon(theme)
+                            .radius(999.0)
+                            .no_border()
+                            .icon(IconName::Close)
+                            .active_opacity(0.75),
+                    )
+                    .on_click(cx.listener(|_this, _, _, cx| {
+                        state::send_action(AppAction::CancelFileTransfer);
+                        cx.notify();
+                    })),
                 ),
         )
         .into_any_element()
@@ -575,60 +594,42 @@ fn send_file_card(
                 .text_color(theme.text_primary)
                 .child(format!("Send a File or Folder to {device_name}")),
         )
-        .child(
+        .child({
+            let choose_style = ButtonStyle::new(theme, ButtonVariant::Primary)
+                .no_border()
+                .icon_size(16.0);
             div()
                 .flex()
                 .items_center()
                 .gap(px(12.0))
                 .when_some(files_id, |d, id| {
                     d.child(
-                        send_choice_button(theme, "choose-file", IconName::Upload, "Choose File")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.pick_and_send_files(id.clone(), false, cx);
-                            })),
+                        button(
+                            theme,
+                            "choose-file",
+                            "Choose File",
+                            choose_style.icon(IconName::Upload),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.pick_and_send_files(id.clone(), false, cx);
+                        })),
                     )
                 })
                 .when_some(folder_id, |d, id| {
                     d.child(
-                        send_choice_button(
+                        button(
                             theme,
                             "choose-folder",
-                            IconName::Folder,
                             "Choose Folder",
+                            choose_style.icon(IconName::Folder),
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.pick_and_send_files(id.clone(), true, cx);
                         })),
                     )
-                }),
-        )
+                })
+        })
         .into_any_element()
-}
-
-fn send_choice_button(
-    theme: &Theme,
-    id: &'static str,
-    icon_name: IconName,
-    label: &'static str,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(40.0))
-        .px(px(20.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .rounded(px(theme.radius_md))
-        .bg(theme.accent)
-        .text_size(px(theme.text_sm))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.bg_primary)
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.85))
-        .active(|style| style.opacity(0.7))
-        .child(icon(icon_name, 16.0, theme.bg_primary))
-        .child(label)
 }
 
 fn save_location_card(theme: &Theme, path: &str) -> AnyElement {
@@ -722,24 +723,32 @@ fn incoming_request_card(
                 ),
         )
         .child(
-            danger_button(theme, "request-reject", "Reject").on_click(cx.listener(
-                move |_this, _, _, cx| {
-                    state::send_action(AppAction::RejectFileTransfer {
-                        transfer_id: reject_id.clone(),
-                    });
-                    cx.notify();
-                },
-            )),
+            button(
+                theme,
+                "request-reject",
+                "Reject",
+                ButtonStyle::danger_action(theme),
+            )
+            .on_click(cx.listener(move |_this, _, _, cx| {
+                state::send_action(AppAction::RejectFileTransfer {
+                    transfer_id: reject_id.clone(),
+                });
+                cx.notify();
+            })),
         )
         .child(
-            primary_button(theme, "request-accept", "Accept").on_click(cx.listener(
-                move |_this, _, _, cx| {
-                    state::send_action(AppAction::AcceptFileTransfer {
-                        transfer_id: accept_id.clone(),
-                    });
-                    cx.notify();
-                },
-            )),
+            button(
+                theme,
+                "request-accept",
+                "Accept",
+                ButtonStyle::primary_action(theme),
+            )
+            .on_click(cx.listener(move |_this, _, _, cx| {
+                state::send_action(AppAction::AcceptFileTransfer {
+                    transfer_id: accept_id.clone(),
+                });
+                cx.notify();
+            })),
         )
         .into_any_element()
 }
@@ -797,51 +806,4 @@ fn transfer_shell(
         )
         .when_some(action, |d, action| d.child(action))
         .into_any_element()
-}
-
-fn cancel_button(theme: &Theme, id: &'static str, cx: &mut Context<'_, App>) -> AnyElement {
-    danger_button(theme, id, "Cancel")
-        .on_click(cx.listener(|_this, _, _, cx| {
-            state::send_action(AppAction::CancelFileTransfer);
-            cx.notify();
-        }))
-        .into_any_element()
-}
-
-fn primary_button(theme: &Theme, id: &'static str, label: &'static str) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(30.0))
-        .px(px(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.0))
-        .bg(theme.accent)
-        .text_size(px(theme.text_xs))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.bg_primary)
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.85))
-        .child(label)
-}
-
-fn danger_button(theme: &Theme, id: &'static str, label: &'static str) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(30.0))
-        .px(px(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(8.0))
-        .bg(theme.error_light)
-        .border_1()
-        .border_color(theme.error.opacity(0.4))
-        .text_size(px(theme.text_xs))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.error)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.error.opacity(0.28)))
-        .child(label)
 }

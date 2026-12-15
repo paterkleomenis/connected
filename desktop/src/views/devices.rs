@@ -1,11 +1,12 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, Context, FontWeight, IntoElement, Stateful, Window,
-    div, prelude::*, px, rgba,
+    Animation, AnimationExt as _, AnyElement, Context, FontWeight, IntoElement, Window, div,
+    prelude::*, px, rgba,
 };
 
 use crate::app::App;
+use crate::components::controls::{ButtonStyle, ButtonVariant, button};
 use crate::components::icon::{IconName, icon};
 use crate::state::{self, DeviceInfo};
 use crate::theme::{self, Theme};
@@ -95,11 +96,18 @@ fn header(theme: &Theme, online_count: usize, cx: &mut Context<'_, App>) -> impl
                         .child("Nearby Devices"),
                 )
                 .child(
-                    header_action_button(theme, "refresh-devices", IconName::Refresh).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.refresh_devices(cx);
-                        }),
-                    ),
+                    button(
+                        theme,
+                        "refresh-devices",
+                        "",
+                        ButtonStyle::secondary_icon(theme)
+                            .width(28.0)
+                            .height(28.0)
+                            .icon(IconName::Refresh),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.refresh_devices(cx);
+                    })),
                 ),
         )
         .child(
@@ -113,22 +121,6 @@ fn header(theme: &Theme, online_count: usize, cx: &mut Context<'_, App>) -> impl
                     format!("{online_count} device(s) found")
                 }),
         )
-}
-
-fn header_action_button(theme: &Theme, id: &'static str, name: IconName) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(28.0))
-        .rounded(px(8.0))
-        .bg(theme.bg_tertiary)
-        .border_1()
-        .border_color(theme.border)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.bg_hover))
-        .child(icon(name, 14.0, theme.text_secondary))
 }
 
 fn empty_devices_state(theme: &Theme) -> impl IntoElement {
@@ -252,30 +244,16 @@ impl App {
                             .gap(px(12.0))
                             .mt(px(8.0))
                             .child(
-                                crate::components::controls::button(
-                                    theme,
-                                    "pairing-reject",
-                                    "Reject",
-                                    crate::components::controls::ButtonVariant::Secondary,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
+                                button(theme, "pairing-reject", "Reject", ButtonVariant::Secondary)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                         this.reject_pairing(&reject, cx);
-                                    },
-                                )),
+                                    })),
                             )
                             .child(
-                                crate::components::controls::button(
-                                    theme,
-                                    "pairing-trust",
-                                    "Trust",
-                                    crate::components::controls::ButtonVariant::Primary,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
+                                button(theme, "pairing-trust", "Trust", ButtonVariant::Primary)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                         this.accept_pairing(&accept, cx);
-                                    },
-                                )),
+                                    })),
                             ),
                     )
                     .into_any_element(),
@@ -349,19 +327,24 @@ fn device_card(
         if online {
             let send_id = device.id.clone();
             actions.push(
-                action_icon_button(theme, format!("send-{}", device.id), IconName::Send, false)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.pick_and_send_files(send_id.clone(), false, cx);
-                    }))
-                    .into_any_element(),
+                button(
+                    theme,
+                    format!("send-{}", device.id),
+                    "",
+                    ButtonStyle::tertiary_action(theme).icon(IconName::Send),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.pick_and_send_files(send_id.clone(), false, cx);
+                }))
+                .into_any_element(),
             );
             actions.push(
-                action_icon_button(
+                button(
                     theme,
                     format!("open-{}", device.id),
-                    IconName::ArrowRight,
-                    false,
+                    "",
+                    ButtonStyle::tertiary_action(theme).icon(IconName::ArrowRight),
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -373,11 +356,14 @@ fn device_card(
     } else if device.is_pending {
         let cancel_id = device.id.clone();
         actions.push(
-            action_icon_button(
+            button(
                 theme,
                 format!("cancel-{}", device.id),
-                IconName::Close,
-                true,
+                "",
+                ButtonStyle::tertiary_action(theme)
+                    .foreground(theme.error)
+                    .hover_background(theme.error_light)
+                    .icon(IconName::Close),
             )
             .on_click(cx.listener(move |_this, _, _, cx| {
                 cx.stop_propagation();
@@ -388,25 +374,64 @@ fn device_card(
             }))
             .into_any_element(),
         );
-        actions.push(waiting_button(theme, format!("waiting-{}", device.id)).into_any_element());
+        actions.push(
+            button(
+                theme,
+                format!("waiting-{}", device.id),
+                "Waiting...",
+                ButtonStyle::new(theme, ButtonVariant::Ghost)
+                    .height(36.0)
+                    .padding_x(14.0)
+                    .gap(8.0)
+                    .radius(theme.radius_md)
+                    .background(theme.accent_light)
+                    .foreground(theme.text_secondary)
+                    .font_size(theme.text_sm)
+                    .font_weight(FontWeight::MEDIUM)
+                    .no_border()
+                    .icon(IconName::Sync)
+                    .icon_size(14.0)
+                    .no_hover()
+                    .no_active()
+                    .cursor_pointer(false),
+            )
+            .opacity(0.6)
+            .into_any_element(),
+        );
     } else {
         let send_id = device.id.clone();
         let pair_id = device.id.clone();
         actions.push(
-            action_button(theme, format!("send-{}", device.id), IconName::Send, "Send")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.pick_and_send_files(send_id.clone(), false, cx);
-                }))
-                .into_any_element(),
+            button(
+                theme,
+                format!("send-{}", device.id),
+                "Send",
+                ButtonStyle::tertiary_action(theme)
+                    .icon(IconName::Send)
+                    .icon_size(15.0)
+                    .active_opacity(0.8),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.pick_and_send_files(send_id.clone(), false, cx);
+            }))
+            .into_any_element(),
         );
         actions.push(
-            action_button(theme, format!("pair-{}", device.id), IconName::Pair, "Pair")
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.pair_device(&pair_id, cx);
-                }))
-                .into_any_element(),
+            button(
+                theme,
+                format!("pair-{}", device.id),
+                "Pair",
+                ButtonStyle::tertiary_action(theme)
+                    .icon(IconName::Pair)
+                    .icon_size(15.0)
+                    .active_opacity(0.8),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.pair_device(&pair_id, cx);
+            }))
+            .into_any_element(),
         );
     }
 
@@ -546,11 +571,14 @@ fn device_card(
         .when(device.is_trusted && hovered, |d| {
             d.child(
                 div().absolute().bottom(px(12.0)).left(px(24.0)).child(
-                    action_icon_button(
+                    button(
                         theme,
                         format!("unpair-{}", device.id),
-                        IconName::Unpair,
-                        true,
+                        "",
+                        ButtonStyle::tertiary_action(theme)
+                            .foreground(theme.error)
+                            .hover_background(theme.error_light)
+                            .icon(IconName::Unpair),
                     )
                     .on_click(cx.listener(move |_this, _, _, cx| {
                         cx.stop_propagation();
@@ -593,87 +621,6 @@ fn device_card(
             }
         }))
 }
-fn action_icon_button(
-    theme: &Theme,
-    id: String,
-    icon_name: IconName,
-    danger: bool,
-) -> Stateful<gpui::Div> {
-    let color = if danger {
-        theme.error
-    } else {
-        theme.text_primary
-    };
-    div()
-        .id(id)
-        .h(px(36.0))
-        .px(px(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .rounded(px(theme.radius_md))
-        .bg(theme.bg_tertiary)
-        .text_color(color)
-        .cursor_pointer()
-        .hover(move |style| {
-            style.bg(if danger {
-                theme.error_light
-            } else {
-                theme.accent_light
-            })
-        })
-        .active(|style| style.opacity(0.85))
-        .child(icon(icon_name, 14.0, color))
-}
-
-fn waiting_button(theme: &Theme, id: String) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(36.0))
-        .px(px(14.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .rounded(px(theme.radius_md))
-        .bg(theme.accent_light)
-        .opacity(0.6)
-        .child(icon(IconName::Sync, 14.0, theme.text_secondary))
-        .child(
-            div()
-                .text_size(px(theme.text_sm))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_secondary)
-                .child("Waiting..."),
-        )
-}
-
-fn action_button(
-    theme: &Theme,
-    id: String,
-    icon_name: IconName,
-    label: &'static str,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(36.0))
-        .px(px(14.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .rounded(px(12.0))
-        .bg(theme.bg_tertiary)
-        .text_size(px(theme.text_sm))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.text_primary)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.accent_light))
-        .active(|style| style.opacity(0.8))
-        .child(icon(icon_name, 15.0, theme.text_primary))
-        .child(label)
-}
-
 pub(crate) fn device_visual(device: &DeviceInfo) -> (IconName, u32) {
     use connected_core::DeviceType;
 

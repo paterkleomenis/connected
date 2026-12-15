@@ -3,12 +3,13 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use gpui::{
-    AnyElement, Context, FontWeight, Image, ImageFormat, ImageSource, IntoElement, ObjectFit,
-    Stateful, div, img, prelude::*, px,
+    AnyElement, Context, FontWeight, Hsla, Image, ImageFormat, ImageSource, IntoElement, ObjectFit,
+    div, img, prelude::*, px,
 };
 use once_cell::sync::Lazy;
 
 use crate::app::{App, PhoneTab};
+use crate::components::controls::{ButtonStyle, ButtonVariant, button, format_timestamp_ms};
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
 use crate::state::{self, LockOrRecover};
@@ -144,29 +145,32 @@ impl App {
                         .border_b_1()
                         .border_color(theme.border)
                         .child(
-                            div()
-                                .id("thread-back")
-                                .h(px(36.0))
-                                .px(px(12.0))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.0))
-                                .rounded(px(8.0))
-                                .bg(theme.bg_tertiary)
-                                .border_1()
-                                .border_color(theme.border)
-                                .text_size(px(theme.text_sm))
-                                .text_color(theme.text_primary)
-                                .cursor_pointer()
-                                .hover(|style| style.bg(theme.bg_hover))
-                                .child(icon(IconName::Back, 14.0, theme.text_primary))
-                                .child("Back")
-                                .on_click(cx.listener(|this, _, window, cx| {
+                            button(
+                                theme,
+                                "thread-back",
+                                "Back",
+                                ButtonStyle::new(theme, ButtonVariant::Secondary)
+                                    .height(36.0)
+                                    .padding_x(12.0)
+                                    .gap(6.0)
+                                    .radius(8.0)
+                                    .background(theme.bg_tertiary)
+                                    .foreground(theme.text_primary)
+                                    .font_size(theme.text_sm)
+                                    .font_weight(FontWeight::NORMAL)
+                                    .icon(IconName::Back)
+                                    .icon_size(14.0)
+                                    .hover_background(theme.bg_hover)
+                                    .no_active(),
+                            )
+                            .on_click(cx.listener(
+                                |this, _, window, cx| {
                                     this.selected_conversation = None;
                                     this.sms_input
                                         .update(cx, |input, cx| input.set_content("", window, cx));
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         )
                         .child(avatar(theme, &name, 44.0))
                         .child(
@@ -212,22 +216,19 @@ impl App {
                         .gap(px(8.0))
                         .child(div().flex_1().child(self.sms_input.clone()))
                         .child(
-                            div()
-                                .id("sms-send")
-                                .h(px(40.0))
-                                .px(px(18.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(10.0))
-                                .bg(theme.accent)
-                                .text_size(px(theme.text_sm))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.bg_primary)
-                                .cursor_pointer()
-                                .hover(|style| style.opacity(0.85))
-                                .child("Send")
-                                .on_click(cx.listener(move |this, _, window, cx| {
+                            button(
+                                theme,
+                                "sms-send",
+                                "Send",
+                                ButtonStyle::new(theme, ButtonVariant::Primary)
+                                    .padding_x(18.0)
+                                    .radius(10.0)
+                                    .no_border()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .no_active(),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
                                     let Some((ip, port)) = target.clone() else {
                                         return;
                                     };
@@ -244,7 +245,8 @@ impl App {
                                     this.sms_input
                                         .update(cx, |input, cx| input.set_content("", window, cx));
                                     cx.notify();
-                                })),
+                                },
+                            )),
                         ),
                 );
         }
@@ -270,27 +272,21 @@ impl App {
                     )
                     .when(endpoint.is_some(), |d| {
                         d.child(
-                            div()
-                                .id("messages-sync")
-                                .h(px(32.0))
-                                .px(px(14.0))
-                                .flex()
-                                .items_center()
-                                .rounded(px(8.0))
-                                .bg(theme.bg_tertiary)
-                                .text_size(px(theme.text_sm))
-                                .text_color(theme.text_primary)
-                                .cursor_pointer()
-                                .child("Sync now")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if let Some((ip, port)) = this.selected_endpoint() {
-                                        state::send_action(AppAction::RequestConversationsSync {
-                                            ip,
-                                            port,
-                                        });
-                                        cx.notify();
-                                    }
-                                })),
+                            button(
+                                theme,
+                                "messages-sync",
+                                "Sync now",
+                                ButtonStyle::secondary_flat(theme),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if let Some((ip, port)) = this.selected_endpoint() {
+                                    state::send_action(AppAction::RequestConversationsSync {
+                                        ip,
+                                        port,
+                                    });
+                                    cx.notify();
+                                }
+                            })),
                         )
                     })
                     .into_any_element(),
@@ -319,17 +315,21 @@ impl App {
                             .child("Messages"),
                     )
                     .child(
-                        sync_icon(theme, "messages-sync-top", IconName::Refresh).on_click(
-                            cx.listener(|this, _, _, cx| {
-                                if let Some((ip, port)) = this.selected_endpoint() {
-                                    state::send_action(AppAction::RequestConversationsSync {
-                                        ip,
-                                        port,
-                                    });
-                                    cx.notify();
-                                }
-                            }),
-                        ),
+                        button(
+                            theme,
+                            "messages-sync-top",
+                            "",
+                            ButtonStyle::secondary_icon(theme).icon(IconName::Refresh),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some((ip, port)) = this.selected_endpoint() {
+                                state::send_action(AppAction::RequestConversationsSync {
+                                    ip,
+                                    port,
+                                });
+                                cx.notify();
+                            }
+                        })),
                     ),
             )
             .child(
@@ -351,32 +351,36 @@ fn phone_tabs(theme: &Theme, current: PhoneTab, cx: &mut Context<'_, App>) -> An
         .into_iter()
         .map(|tab| {
             let active = current == tab;
-            div()
-                .id(format!("phone-tab-{:?}", tab))
-                .flex_1()
-                .h(px(44.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(8.0))
-                .rounded(px(8.0))
-                .bg(if active {
-                    theme.bg_card.into()
+            let style = ButtonStyle::new(theme, ButtonVariant::Ghost)
+                .height(44.0)
+                .padding_x(0.0)
+                .radius(8.0)
+                .gap(8.0)
+                .background(if active {
+                    Hsla::from(theme.bg_card)
                 } else {
                     gpui::transparent_black()
                 })
-                .when(active, |d| d.shadow_sm())
-                .text_size(px(theme.text_sm))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if active {
-                    theme.text_primary
+                .foreground(if active {
+                    Hsla::from(theme.text_primary)
                 } else {
-                    theme.text_secondary
+                    Hsla::from(theme.text_secondary)
                 })
-                .cursor_pointer()
-                .when(!active, |d| d.hover(|style| style.bg(theme.accent_light)))
-                .child(icon(tab_icon(tab), 16.0, theme.text_secondary))
-                .child(tab.label())
+                .font_size(theme.text_sm)
+                .font_weight(FontWeight::MEDIUM)
+                .no_border()
+                .icon(tab_icon(tab))
+                .icon_size(16.0)
+                .icon_color(theme.text_secondary)
+                .no_active();
+            let style = if active {
+                style.no_hover()
+            } else {
+                style.hover_background(theme.accent_light)
+            };
+            button(theme, format!("phone-tab-{:?}", tab), tab.label(), style)
+                .flex_1()
+                .when(active, |d| d.shadow_sm())
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.phone_tab = tab;
                     this.selected_conversation = None;
@@ -408,22 +412,6 @@ fn tab_icon(tab: PhoneTab) -> IconName {
         PhoneTab::Contacts => IconName::Contact,
         PhoneTab::Calls => IconName::Call,
     }
-}
-
-fn sync_icon(theme: &Theme, id: &'static str, name: IconName) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(32.0))
-        .rounded(px(8.0))
-        .bg(theme.bg_tertiary)
-        .border_1()
-        .border_color(theme.border)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.bg_hover))
-        .child(icon(name, 14.0, theme.text_secondary))
 }
 
 fn conversation_row(
@@ -497,9 +485,7 @@ fn conversation_row(
                     div()
                         .text_size(px(theme.text_xs))
                         .text_color(theme.text_tertiary)
-                        .child(crate::components::controls::format_timestamp_ms(
-                            conversation.last_timestamp,
-                        )),
+                        .child(format_timestamp_ms(conversation.last_timestamp)),
                 )
                 .when(unread, |d| {
                     d.child(
@@ -583,9 +569,7 @@ fn message_bubble(theme: &Theme, message: &SmsMessage) -> impl IntoElement {
                         } else {
                             theme.text_muted
                         })
-                        .child(crate::components::controls::format_timestamp_ms(
-                            message.timestamp,
-                        )),
+                        .child(format_timestamp_ms(message.timestamp)),
                 ),
         )
 }
@@ -614,24 +598,18 @@ fn render_contacts(theme: &Theme, has_device: bool, cx: &mut Context<'_, App>) -
                 )
                 .when(has_device, |d| {
                     d.child(
-                        div()
-                            .id("contacts-sync")
-                            .h(px(32.0))
-                            .px(px(14.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(8.0))
-                            .bg(theme.bg_tertiary)
-                            .text_size(px(theme.text_sm))
-                            .text_color(theme.text_primary)
-                            .cursor_pointer()
-                            .child("Sync contacts")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some((ip, port)) = this.selected_endpoint() {
-                                    state::send_action(AppAction::RequestContactsSync { ip, port });
-                                    cx.notify();
-                                }
-                            })),
+                        button(
+                            theme,
+                            "contacts-sync",
+                            "Sync contacts",
+                            ButtonStyle::secondary_flat(theme),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some((ip, port)) = this.selected_endpoint() {
+                                state::send_action(AppAction::RequestContactsSync { ip, port });
+                                cx.notify();
+                            }
+                        })),
                     )
                 })
                 .into_any_element(),
@@ -660,14 +638,18 @@ fn render_contacts(theme: &Theme, has_device: bool, cx: &mut Context<'_, App>) -
                         .child("Contacts"),
                 )
                 .child(
-                    sync_icon(theme, "contacts-sync-top", IconName::Refresh).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            if let Some((ip, port)) = this.selected_endpoint() {
-                                state::send_action(AppAction::RequestContactsSync { ip, port });
-                                cx.notify();
-                            }
-                        },
-                    )),
+                    button(
+                        theme,
+                        "contacts-sync-top",
+                        "",
+                        ButtonStyle::secondary_icon(theme).icon(IconName::Refresh),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some((ip, port)) = this.selected_endpoint() {
+                            state::send_action(AppAction::RequestContactsSync { ip, port });
+                            cx.notify();
+                        }
+                    })),
                 ),
         )
         .child(
@@ -731,29 +713,28 @@ fn contact_row(theme: &Theme, contact: &Contact, cx: &mut Context<'_, App>) -> i
         )
         .when(!call_number.is_empty(), |d| {
             d.child(
-                div()
-                    .id(format!("call-{}", contact.id))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(36.0))
-                    .rounded(px(999.0))
-                    .bg(theme.bg_tertiary)
-                    .border_1()
-                    .border_color(theme.border)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.bg_hover))
-                    .child(icon(IconName::Call, 16.0, theme.text_primary))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some((ip, port)) = this.selected_endpoint() {
-                            state::send_action(AppAction::InitiateCall {
-                                ip,
-                                port,
-                                number: call_number.clone(),
-                            });
-                            cx.notify();
-                        }
-                    })),
+                button(
+                    theme,
+                    format!("call-{}", contact.id),
+                    "",
+                    ButtonStyle::secondary_icon(theme)
+                        .width(36.0)
+                        .height(36.0)
+                        .radius(999.0)
+                        .foreground(theme.text_primary)
+                        .icon(IconName::Call)
+                        .icon_size(16.0),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some((ip, port)) = this.selected_endpoint() {
+                        state::send_action(AppAction::InitiateCall {
+                            ip,
+                            port,
+                            number: call_number.clone(),
+                        });
+                        cx.notify();
+                    }
+                })),
             )
         })
 }
@@ -782,28 +763,22 @@ fn render_calls(theme: &Theme, has_device: bool, cx: &mut Context<'_, App>) -> i
                 )
                 .when(has_device, |d| {
                     d.child(
-                        div()
-                            .id("calls-sync")
-                            .h(px(32.0))
-                            .px(px(14.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(8.0))
-                            .bg(theme.bg_tertiary)
-                            .text_size(px(theme.text_sm))
-                            .text_color(theme.text_primary)
-                            .cursor_pointer()
-                            .child("Sync calls")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some((ip, port)) = this.selected_endpoint() {
-                                    state::send_action(AppAction::RequestCallLog {
-                                        ip,
-                                        port,
-                                        limit: 200,
-                                    });
-                                    cx.notify();
-                                }
-                            })),
+                        button(
+                            theme,
+                            "calls-sync",
+                            "Sync calls",
+                            ButtonStyle::secondary_flat(theme),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some((ip, port)) = this.selected_endpoint() {
+                                state::send_action(AppAction::RequestCallLog {
+                                    ip,
+                                    port,
+                                    limit: 200,
+                                });
+                                cx.notify();
+                            }
+                        })),
                     )
                 })
                 .into_any_element(),
@@ -832,18 +807,22 @@ fn render_calls(theme: &Theme, has_device: bool, cx: &mut Context<'_, App>) -> i
                         .child("Calls"),
                 )
                 .child(
-                    sync_icon(theme, "calls-sync-top", IconName::Refresh).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            if let Some((ip, port)) = this.selected_endpoint() {
-                                state::send_action(AppAction::RequestCallLog {
-                                    ip,
-                                    port,
-                                    limit: 200,
-                                });
-                                cx.notify();
-                            }
-                        },
-                    )),
+                    button(
+                        theme,
+                        "calls-sync-top",
+                        "",
+                        ButtonStyle::secondary_icon(theme).icon(IconName::Refresh),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some((ip, port)) = this.selected_endpoint() {
+                            state::send_action(AppAction::RequestCallLog {
+                                ip,
+                                port,
+                                limit: 200,
+                            });
+                            cx.notify();
+                        }
+                    })),
                 ),
         )
         .child(
@@ -919,7 +898,7 @@ fn call_row(theme: &Theme, call: &CallLogEntry, cx: &mut Context<'_, App>) -> im
                         .text_color(theme.text_tertiary)
                         .child(format!(
                             "{label} · {}{}",
-                            crate::components::controls::format_timestamp_ms(call.timestamp),
+                            format_timestamp_ms(call.timestamp),
                             if call.duration > 0 {
                                 format!(" · {}:{:02}", call.duration / 60, call.duration % 60)
                             } else {
@@ -929,29 +908,28 @@ fn call_row(theme: &Theme, call: &CallLogEntry, cx: &mut Context<'_, App>) -> im
                 ),
         )
         .child(
-            div()
-                .id(format!("call-back-{}", call.id))
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(36.0))
-                .rounded(px(999.0))
-                .bg(theme.bg_tertiary)
-                .border_1()
-                .border_color(theme.border)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg_hover))
-                .child(icon(IconName::Call, 16.0, theme.text_primary))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some((ip, port)) = this.selected_endpoint() {
-                        state::send_action(AppAction::InitiateCall {
-                            ip,
-                            port,
-                            number: number.clone(),
-                        });
-                        cx.notify();
-                    }
-                })),
+            button(
+                theme,
+                format!("call-back-{}", call.id),
+                "",
+                ButtonStyle::secondary_icon(theme)
+                    .width(36.0)
+                    .height(36.0)
+                    .radius(999.0)
+                    .foreground(theme.text_primary)
+                    .icon(IconName::Call)
+                    .icon_size(16.0),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if let Some((ip, port)) = this.selected_endpoint() {
+                    state::send_action(AppAction::InitiateCall {
+                        ip,
+                        port,
+                        number: number.clone(),
+                    });
+                    cx.notify();
+                }
+            })),
         )
 }
 

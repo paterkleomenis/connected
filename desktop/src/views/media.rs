@@ -1,6 +1,7 @@
-use gpui::{AnyElement, Context, FontWeight, IntoElement, Stateful, div, prelude::*, px};
+use gpui::{AnyElement, Context, FontWeight, IntoElement, div, prelude::*, px};
 
 use crate::app::App;
+use crate::components::controls::{ButtonStyle, ButtonVariant, button};
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
 use crate::state::{self, LockOrRecover};
@@ -19,6 +20,14 @@ impl App {
             .map(|device| device.name.clone())
             .unwrap_or_else(|| "this device".to_string());
         let endpoint = self.selected_endpoint();
+        let control_style = ButtonStyle::new(theme, ButtonVariant::Secondary)
+            .padding_x(0.0)
+            .gap(0.0)
+            .radius(999.0)
+            .background(theme.bg_tertiary)
+            .foreground(theme.text_primary)
+            .hover_background(theme.bg_hover)
+            .no_active();
 
         let playing = media
             .as_ref()
@@ -119,37 +128,85 @@ impl App {
                         .items_center()
                         .justify_center()
                         .gap(px(20.0))
-                        .child(control_circle(
-                            theme,
-                            "media-prev",
-                            IconName::Previous,
-                            64.0,
-                            MediaCommand::Previous,
-                            endpoint.clone(),
-                            cx,
-                        ))
-                        .child(control_circle(
-                            theme,
-                            "media-play",
-                            if playing {
-                                IconName::Pause
-                            } else {
-                                IconName::Play
-                            },
-                            64.0,
-                            MediaCommand::PlayPause,
-                            endpoint.clone(),
-                            cx,
-                        ))
-                        .child(control_circle(
-                            theme,
-                            "media-next",
-                            IconName::Next,
-                            64.0,
-                            MediaCommand::Next,
-                            endpoint.clone(),
-                            cx,
-                        )),
+                        .child(
+                            button(
+                                theme,
+                                "media-prev",
+                                "",
+                                control_style
+                                    .width(64.0)
+                                    .height(64.0)
+                                    .icon(IconName::Previous)
+                                    .icon_size(64.0 * 0.42),
+                            )
+                            .when_some(
+                                endpoint.clone(),
+                                |el, (ip, port)| {
+                                    el.on_click(cx.listener(move |_this, _, _, cx| {
+                                        state::send_action(AppAction::SendMediaCommand {
+                                            ip: ip.clone(),
+                                            port,
+                                            command: MediaCommand::Previous,
+                                        });
+                                        cx.notify();
+                                    }))
+                                },
+                            ),
+                        )
+                        .child(
+                            button(
+                                theme,
+                                "media-play",
+                                "",
+                                control_style
+                                    .width(64.0)
+                                    .height(64.0)
+                                    .icon(if playing {
+                                        IconName::Pause
+                                    } else {
+                                        IconName::Play
+                                    })
+                                    .icon_size(64.0 * 0.42),
+                            )
+                            .when_some(
+                                endpoint.clone(),
+                                |el, (ip, port)| {
+                                    el.on_click(cx.listener(move |_this, _, _, cx| {
+                                        state::send_action(AppAction::SendMediaCommand {
+                                            ip: ip.clone(),
+                                            port,
+                                            command: MediaCommand::PlayPause,
+                                        });
+                                        cx.notify();
+                                    }))
+                                },
+                            ),
+                        )
+                        .child(
+                            button(
+                                theme,
+                                "media-next",
+                                "",
+                                control_style
+                                    .width(64.0)
+                                    .height(64.0)
+                                    .icon(IconName::Next)
+                                    .icon_size(64.0 * 0.42),
+                            )
+                            .when_some(
+                                endpoint.clone(),
+                                |el, (ip, port)| {
+                                    el.on_click(cx.listener(move |_this, _, _, cx| {
+                                        state::send_action(AppAction::SendMediaCommand {
+                                            ip: ip.clone(),
+                                            port,
+                                            command: MediaCommand::Next,
+                                        });
+                                        cx.notify();
+                                    }))
+                                },
+                            ),
+                        ),
                 )
                 .child(div().h(px(1.0)).w_full().my(px(4.0)).bg(theme.border_light))
                 .child(
@@ -158,24 +215,53 @@ impl App {
                         .items_center()
                         .justify_center()
                         .gap(px(16.0))
-                        .child(control_circle(
-                            theme,
-                            "media-vol-down",
-                            IconName::VolumeDown,
-                            56.0,
-                            MediaCommand::VolumeDown,
-                            endpoint.clone(),
-                            cx,
-                        ))
-                        .child(control_circle(
-                            theme,
-                            "media-vol-up",
-                            IconName::VolumeUp,
-                            56.0,
-                            MediaCommand::VolumeUp,
-                            endpoint,
-                            cx,
-                        )),
+                        .child(
+                            button(
+                                theme,
+                                "media-vol-down",
+                                "",
+                                control_style
+                                    .width(56.0)
+                                    .height(56.0)
+                                    .icon(IconName::VolumeDown)
+                                    .icon_size(56.0 * 0.42),
+                            )
+                            .when_some(
+                                endpoint.clone(),
+                                |el, (ip, port)| {
+                                    el.on_click(cx.listener(move |_this, _, _, cx| {
+                                        state::send_action(AppAction::SendMediaCommand {
+                                            ip: ip.clone(),
+                                            port,
+                                            command: MediaCommand::VolumeDown,
+                                        });
+                                        cx.notify();
+                                    }))
+                                },
+                            ),
+                        )
+                        .child(
+                            button(
+                                theme,
+                                "media-vol-up",
+                                "",
+                                control_style
+                                    .width(56.0)
+                                    .height(56.0)
+                                    .icon(IconName::VolumeUp)
+                                    .icon_size(56.0 * 0.42),
+                            )
+                            .when_some(endpoint, |el, (ip, port)| {
+                                el.on_click(cx.listener(move |_this, _, _, cx| {
+                                    state::send_action(AppAction::SendMediaCommand {
+                                        ip: ip.clone(),
+                                        port,
+                                        command: MediaCommand::VolumeUp,
+                                    });
+                                    cx.notify();
+                                }))
+                            }),
+                        ),
                 )
                 .child(div().flex_1())
                 .child(
@@ -196,41 +282,4 @@ impl App {
                 ),
         )
     }
-}
-
-fn control_circle(
-    theme: &Theme,
-    id: &'static str,
-    icon_name: IconName,
-    size: f32,
-    command: MediaCommand,
-    endpoint: Option<(String, u16)>,
-    cx: &mut Context<'_, App>,
-) -> Stateful<gpui::Div> {
-    let mut element = div()
-        .id(id)
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(size))
-        .rounded(px(999.0))
-        .bg(theme.bg_tertiary)
-        .border_1()
-        .border_color(theme.border)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.bg_hover))
-        .child(icon(icon_name, size * 0.42, theme.text_primary));
-
-    if let Some((ip, port)) = endpoint {
-        element = element.on_click(cx.listener(move |_this, _, _, cx| {
-            state::send_action(AppAction::SendMediaCommand {
-                ip: ip.clone(),
-                port,
-                command: command.clone(),
-            });
-            cx.notify();
-        }));
-    }
-
-    element
 }

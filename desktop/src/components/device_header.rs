@@ -1,7 +1,8 @@
-use gpui::{AnyElement, Context, FontWeight, IntoElement, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, div, prelude::*, px};
 
 use crate::app::{App, View};
-use crate::components::icon::{IconName, icon};
+use crate::components::controls::{ButtonStyle, ButtonVariant, button};
+use crate::components::icon::IconName;
 use crate::state;
 use crate::theme::{self, Theme};
 
@@ -49,30 +50,31 @@ impl App {
             )
             .child(div().flex_1())
             .child(
-                div()
-                    .id("device-unpair")
-                    .h(px(28.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(gpui::transparent_black())
-                    .text_size(px(theme.text_xs))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.error)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.error_light))
-                    .child(icon(IconName::Unpair, 14.0, theme.error))
-                    .child("Unpair")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        state::send_action(crate::controller::AppAction::UnpairDevice {
-                            device_id: unpair_id.clone(),
-                        });
-                        this.set_view(View::Devices, cx);
-                    })),
+                button(
+                    theme,
+                    "device-unpair",
+                    "Unpair",
+                    ButtonStyle::new(theme, ButtonVariant::Ghost)
+                        .height(28.0)
+                        .padding_x(12.0)
+                        .gap(6.0)
+                        .radius(8.0)
+                        .border(theme.border)
+                        .background(gpui::transparent_black())
+                        .foreground(theme.error)
+                        .font_size(theme.text_xs)
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .icon(IconName::Unpair)
+                        .icon_size(14.0)
+                        .hover_background(theme.error_light)
+                        .no_active(),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    state::send_action(crate::controller::AppAction::UnpairDevice {
+                        device_id: unpair_id.clone(),
+                    });
+                    this.set_view(View::Devices, cx);
+                })),
             )
             .into_any_element()
     }

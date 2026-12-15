@@ -3,11 +3,11 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Bounds, Context, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, Pixels, Stateful, Window, canvas, div, prelude::*, px,
+    MouseMoveEvent, Pixels, Window, canvas, div, prelude::*, px,
 };
 
 use crate::app::App;
-use crate::components::controls::{ButtonVariant, button, toggle};
+use crate::components::controls::{ButtonStyle, ButtonVariant, button, toggle};
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
 use crate::state::{self, LockOrRecover};
@@ -25,7 +25,7 @@ impl App {
     pub(crate) fn render_settings(
         &mut self,
         theme: &Theme,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
         let device_name = state::get_device_name_setting().unwrap_or_else(local_hostname);
@@ -195,27 +195,24 @@ impl App {
                         )
                         .child(
                             div().flex_none().child(
-                                div()
-                                    .id(format!("unpair-{id}"))
-                                    .h(px(26.0))
-                                    .px(px(10.0))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(8.0))
-                                    .bg(theme.error_light)
-                                    .text_size(px(theme.text_xs))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.error)
-                                    .cursor_pointer()
-                                    .hover(|style| style.opacity(0.85))
-                                    .child("Unpair")
-                                    .on_click(cx.listener(move |_this, _, _, cx| {
+                                button(
+                                    theme,
+                                    format!("unpair-{id}"),
+                                    "Unpair",
+                                    ButtonStyle::danger_action(theme)
+                                        .height(26.0)
+                                        .padding_x(10.0)
+                                        .no_border()
+                                        .hover_opacity(0.85),
+                                )
+                                .on_click(cx.listener(
+                                    move |_this, _, _, cx| {
                                         state::send_action(AppAction::UnpairDevice {
                                             device_id: unpair_id.clone(),
                                         });
                                         cx.notify();
-                                    })),
+                                    },
+                                )),
                             ),
                         )
                         .into_any_element(),
@@ -294,7 +291,55 @@ impl App {
                                     info_row(
                                         theme,
                                         "Theme",
-                                        theme_pills(theme, self.theme_mode, window, cx),
+                                        {
+                                            let current = self.theme_mode;
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(12.0))
+                                                .children(ThemeMode::ALL.into_iter().map(|mode| {
+                                                    let active = current == mode;
+                                                    button(
+                                                        theme,
+                                                        ("theme-pill", mode as usize),
+                                                        mode.label(),
+                                                        ButtonStyle::new(
+                                                            theme,
+                                                            ButtonVariant::Ghost,
+                                                        )
+                                                        .height(36.0)
+                                                        .padding_x(16.0)
+                                                        .radius(999.0)
+                                                        .background(if active {
+                                                            Hsla::from(theme.success)
+                                                        } else {
+                                                            gpui::transparent_black()
+                                                        })
+                                                        .foreground(if active {
+                                                            Hsla::from(theme.text_inverse)
+                                                        } else {
+                                                            Hsla::from(theme.text_primary)
+                                                        })
+                                                        .border(if active {
+                                                            Hsla::from(theme.success)
+                                                        } else if theme.dark {
+                                                            Hsla::from(gpui::rgba(0xffffff3d))
+                                                        } else {
+                                                            Hsla::from(gpui::rgba(0x00000029))
+                                                        })
+                                                        .font_size(theme.text_sm)
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .hover_opacity(0.9)
+                                                        .no_active(),
+                                                    )
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            this.set_theme_mode(mode, window, cx);
+                                                        },
+                                                    ))
+                                                    .into_any_element()
+                                                }))
+                                        },
                                     )
                                     .into_any_element(),
                                     Some(
@@ -418,7 +463,41 @@ impl App {
                             info_row(
                                 theme,
                                 "Pairing Mode",
-                                pairing_pill(theme, pairing_mode, cx),
+                                button(
+                                    theme,
+                                    "pairing-mode",
+                                    if pairing_mode { "Enabled" } else { "Disabled" },
+                                    ButtonStyle::new(theme, ButtonVariant::Ghost)
+                                        .height(36.0)
+                                        .padding_x(16.0)
+                                        .radius(999.0)
+                                        .background(if pairing_mode {
+                                            Hsla::from(theme.success)
+                                        } else {
+                                            Hsla::from(theme.bg_tertiary)
+                                        })
+                                        .foreground(if pairing_mode {
+                                            Hsla::from(theme.text_inverse)
+                                        } else {
+                                            Hsla::from(theme.text_secondary)
+                                        })
+                                        .border(if pairing_mode {
+                                            Hsla::from(theme.success)
+                                        } else {
+                                            theme.border
+                                        })
+                                        .font_size(theme.text_sm)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .hover_opacity(0.9)
+                                        .no_active(),
+                                )
+                                .on_click(cx.listener(move |_this, _, _, cx| {
+                                    let next = !*state::get_pairing_mode_state().lock_or_recover();
+                                    state::set_pairing_mode_state(next);
+                                    state::set_pairing_mode_enabled_setting(next);
+                                    state::send_action(AppAction::SetPairingMode(next));
+                                    cx.notify();
+                                })),
                             )
                             .into_any_element(),
                             Some("Enable to allow new devices to pair with you."),
@@ -885,95 +964,6 @@ fn path_field(theme: &Theme, path: &str) -> impl IntoElement {
         .text_color(theme.text_tertiary)
         .truncate()
         .child(path.to_string())
-}
-
-fn theme_pills(
-    theme: &Theme,
-    current: ThemeMode,
-    _window: &mut Window,
-    cx: &mut Context<'_, App>,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(12.0))
-        .children(ThemeMode::ALL.into_iter().map(|mode| {
-            let active = current == mode;
-            div()
-                .id(("theme-pill", mode as usize))
-                .h(px(36.0))
-                .px(px(16.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(999.0))
-                .bg(if active {
-                    theme.success.into()
-                } else {
-                    gpui::transparent_black()
-                })
-                .border_1()
-                .border_color(if active {
-                    theme.success.into()
-                } else if theme.dark {
-                    Hsla::from(gpui::rgba(0xffffff3d))
-                } else {
-                    Hsla::from(gpui::rgba(0x00000029))
-                })
-                .text_size(px(theme.text_sm))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if active {
-                    theme.text_inverse
-                } else {
-                    theme.text_primary
-                })
-                .cursor_pointer()
-                .hover(|style| style.opacity(0.9))
-                .child(mode.label())
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.set_theme_mode(mode, window, cx);
-                }))
-                .into_any_element()
-        }))
-}
-
-fn pairing_pill(theme: &Theme, enabled: bool, cx: &mut Context<'_, App>) -> Stateful<gpui::Div> {
-    div()
-        .id("pairing-mode")
-        .h(px(36.0))
-        .px(px(16.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(999.0))
-        .bg(if enabled {
-            theme.success
-        } else {
-            theme.bg_tertiary
-        })
-        .border_1()
-        .border_color(if enabled {
-            theme.success.into()
-        } else {
-            theme.border
-        })
-        .text_size(px(theme.text_sm))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(if enabled {
-            theme.text_inverse
-        } else {
-            theme.text_secondary
-        })
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.9))
-        .child(if enabled { "Enabled" } else { "Disabled" })
-        .on_click(cx.listener(move |_this, _, _, cx| {
-            let next = !*state::get_pairing_mode_state().lock_or_recover();
-            state::set_pairing_mode_state(next);
-            state::set_pairing_mode_enabled_setting(next);
-            state::send_action(AppAction::SetPairingMode(next));
-            cx.notify();
-        }))
 }
 
 fn local_hostname() -> String {

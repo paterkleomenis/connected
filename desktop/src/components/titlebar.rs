@@ -4,6 +4,8 @@ use gpui::{
 };
 
 use crate::app::App;
+#[cfg(not(target_os = "macos"))]
+use crate::components::controls::{ButtonIcon, ButtonStyle, ButtonVariant, button};
 use crate::components::icon::{IconName, icon};
 use crate::theme::Theme;
 
@@ -79,38 +81,64 @@ pub fn titlebar(theme: &Theme, is_maximized: bool) -> impl IntoElement {
 
     #[cfg(not(target_os = "macos"))]
     {
+        let control_style = ButtonStyle::new(theme, ButtonVariant::Ghost)
+            .width(36.0)
+            .height(32.0)
+            .padding_x(0.0)
+            .gap(0.0)
+            .radius(0.0)
+            .background(gpui::transparent_black())
+            .foreground(titlebar_muted())
+            .no_border()
+            .icon_size(11.0)
+            .no_active();
         bar = bar.child(
             div()
                 .flex()
                 .items_center()
                 .h_full()
-                .child(control_button(
-                    "win-min",
-                    titlebar_hover(),
-                    window_glyph(MINIMIZE_SVG, theme),
-                    |window| window.minimize_window(),
-                ))
-                .child(control_button(
-                    "win-max",
-                    titlebar_hover(),
-                    if is_maximized {
-                        restore_glyph(theme)
-                    } else {
-                        maximize_glyph(theme)
-                    },
-                    |window| {
+                .child(
+                    button(
+                        theme,
+                        "win-min",
+                        "",
+                        control_style
+                            .hover_background(titlebar_hover())
+                            .icon(ButtonIcon::Svg(MINIMIZE_SVG)),
+                    )
+                    .on_click(|_, window, _| window.minimize_window()),
+                )
+                .child(
+                    button(
+                        theme,
+                        "win-max",
+                        "",
+                        control_style
+                            .hover_background(titlebar_hover())
+                            .icon(ButtonIcon::Svg(if is_maximized {
+                                RESTORE_SVG
+                            } else {
+                                MAXIMIZE_SVG
+                            })),
+                    )
+                    .on_click(|_, window, _| {
                         window.zoom_window();
                         window.refresh();
-                    },
-                ))
-                .child(control_button(
-                    "win-close",
-                    theme.error,
-                    window_glyph(CLOSE_SVG, theme),
-                    |window| {
+                    }),
+                )
+                .child(
+                    button(
+                        theme,
+                        "win-close",
+                        "",
+                        control_style
+                            .hover_background(theme.error)
+                            .icon(ButtonIcon::Svg(CLOSE_SVG)),
+                    )
+                    .on_click(|_, window, _| {
                         crate::tray::close_window(window);
-                    },
-                )),
+                    }),
+                ),
         );
     }
 
@@ -128,42 +156,3 @@ const MAXIMIZE_SVG: &[u8] = include_bytes!("../../assets/window/maximize.svg");
 const RESTORE_SVG: &[u8] = include_bytes!("../../assets/window/restore.svg");
 #[cfg(not(target_os = "macos"))]
 const CLOSE_SVG: &[u8] = include_bytes!("../../assets/window/close.svg");
-
-#[cfg(not(target_os = "macos"))]
-fn window_glyph(data: &'static [u8], _theme: &Theme) -> gpui::AnyElement {
-    gpui::svg()
-        .data(data)
-        .size(px(11.0))
-        .text_color(titlebar_muted())
-        .into_any_element()
-}
-
-#[cfg(not(target_os = "macos"))]
-fn maximize_glyph(theme: &Theme) -> gpui::AnyElement {
-    window_glyph(MAXIMIZE_SVG, theme)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn restore_glyph(theme: &Theme) -> gpui::AnyElement {
-    window_glyph(RESTORE_SVG, theme)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn control_button(
-    id: &'static str,
-    hover_bg: Rgba,
-    content: impl IntoElement,
-    on_click: impl Fn(&mut Window) + 'static,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .w(px(36.0))
-        .h_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(move |style| style.bg(hover_bg))
-        .child(content)
-        .on_click(move |_, window, _| on_click(window))
-}

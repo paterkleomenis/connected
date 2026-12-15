@@ -1,8 +1,7 @@
-use gpui::{
-    AnyElement, Context, Entity, FontWeight, Hsla, IntoElement, Stateful, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, Entity, FontWeight, Hsla, IntoElement, div, prelude::*, px};
 
 use crate::app::App;
+use crate::components::controls::{ButtonStyle, ButtonVariant, button};
 use crate::components::icon::{IconName, icon};
 use crate::components::input::TextInput;
 use crate::controller::AppAction;
@@ -181,11 +180,15 @@ fn manual_clipboard(
                 .justify_between()
                 .gap(px(16.0))
                 .child(
-                    secondary_button(
+                    button(
                         theme,
                         "clipboard-paste",
-                        IconName::Paste,
                         "Paste from Clipboard",
+                        ButtonStyle::new(theme, ButtonVariant::Secondary)
+                            .icon(IconName::Paste)
+                            .icon_size(14.0)
+                            .hover_background(theme.bg_hover)
+                            .no_active(),
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
                         let Some(text) = App::read_clipboard_text(cx) else {
@@ -197,70 +200,30 @@ fn manual_clipboard(
                     })),
                 )
                 .child(
-                    primary_button(theme, "clipboard-send", IconName::Send, "Send")
-                        .when(!can_send, |d| d.opacity(0.5))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let Some((ip, port)) = endpoint.clone() else {
-                                return;
-                            };
-                            let text = this.clipboard_area_input.read(cx).content().to_string();
-                            if text.is_empty() {
-                                return;
-                            }
-                            state::send_action(AppAction::SendClipboard { ip, port, text });
-                            cx.notify();
-                        })),
+                    button(
+                        theme,
+                        "clipboard-send",
+                        "Send",
+                        ButtonStyle::new(theme, ButtonVariant::Primary)
+                            .font_weight(FontWeight::MEDIUM)
+                            .no_border()
+                            .icon(IconName::Send)
+                            .icon_size(14.0)
+                            .no_active(),
+                    )
+                    .when(!can_send, |d| d.opacity(0.5))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let Some((ip, port)) = endpoint.clone() else {
+                            return;
+                        };
+                        let text = this.clipboard_area_input.read(cx).content().to_string();
+                        if text.is_empty() {
+                            return;
+                        }
+                        state::send_action(AppAction::SendClipboard { ip, port, text });
+                        cx.notify();
+                    })),
                 ),
         )
         .into_any_element()
-}
-
-fn secondary_button(
-    theme: &Theme,
-    id: &'static str,
-    icon_name: IconName,
-    label: &'static str,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(40.0))
-        .px(px(20.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .rounded(px(12.0))
-        .bg(theme.bg_tertiary)
-        .border_1()
-        .border_color(theme.border)
-        .text_size(px(theme.text_sm))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.text_primary)
-        .cursor_pointer()
-        .hover(|style| style.bg(theme.bg_hover))
-        .child(icon(icon_name, 14.0, theme.text_primary))
-        .child(label)
-}
-
-fn primary_button(
-    theme: &Theme,
-    id: &'static str,
-    icon_name: IconName,
-    label: &'static str,
-) -> Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .h(px(40.0))
-        .px(px(20.0))
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .rounded(px(12.0))
-        .bg(theme.accent)
-        .text_size(px(theme.text_sm))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(theme.bg_primary)
-        .cursor_pointer()
-        .hover(|style| style.opacity(0.85))
-        .child(icon(icon_name, 14.0, theme.bg_primary))
-        .child(label)
 }
