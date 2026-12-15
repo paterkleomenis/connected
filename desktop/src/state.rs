@@ -531,8 +531,6 @@ static PAIRING_REQUESTS: OnceLock<Arc<Mutex<Vec<PairingRequest>>>> = OnceLock::n
 static PENDING_PAIRINGS: OnceLock<Arc<Mutex<HashSet<String>>>> = OnceLock::new();
 static FILE_TRANSFER_REQUESTS: OnceLock<Arc<Mutex<HashMap<String, FileTransferRequest>>>> =
     OnceLock::new();
-static AUTO_ACCEPT_FINGERPRINTS: OnceLock<Arc<Mutex<HashMap<String, std::time::Instant>>>> =
-    OnceLock::new();
 static TRANSFER_FILE_PATHS: OnceLock<Arc<Mutex<HashMap<String, std::path::PathBuf>>>> =
     OnceLock::new();
 static REMOTE_FILES: OnceLock<Arc<Mutex<Option<Vec<FsEntry>>>>> = OnceLock::new();
@@ -540,15 +538,6 @@ static REMOTE_PATH: OnceLock<Arc<Mutex<String>>> = OnceLock::new();
 static REMOTE_FILES_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
 static REMOTE_SEARCH: OnceLock<Arc<Mutex<RemoteSearchState>>> = OnceLock::new();
 static REMOTE_SEARCH_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
-static PREVIEW_DATA: OnceLock<Arc<Mutex<Option<PreviewData>>>> = OnceLock::new();
-
-/// Timestamp of the last preview-data change. Lets the UI detect updates
-/// without cloning the (potentially multi-MB) payload every poll tick.
-static PREVIEW_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
-
-pub fn get_preview_update() -> &'static Arc<Mutex<std::time::Instant>> {
-    PREVIEW_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
-}
 static MEDIA_ENABLED: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
 static PAIRING_MODE: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
 static CURRENT_MEDIA: OnceLock<Arc<Mutex<Option<RemoteMedia>>>> = OnceLock::new();
@@ -556,7 +545,6 @@ static LAST_REMOTE_MEDIA_DEVICE_ID: OnceLock<Arc<Mutex<Option<String>>>> = OnceL
 static THUMBNAILS: OnceLock<ThumbnailsMap> = OnceLock::new();
 static THUMBNAILS_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
 static UPDATE_INFO: OnceLock<Arc<Mutex<Option<UpdateInfo>>>> = OnceLock::new();
-static SDK_INITIALIZED: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
 static DISCOVERY_ACTIVE: OnceLock<Arc<Mutex<bool>>> = OnceLock::new();
 
 type ThumbnailsMap = Arc<Mutex<HashMap<String, Vec<u8>>>>;
@@ -568,9 +556,9 @@ static PHONE_CONVERSATIONS: OnceLock<Arc<Mutex<Vec<Conversation>>>> = OnceLock::
 static PHONE_MESSAGES: OnceLock<MessagesMap> = OnceLock::new();
 static PHONE_CALL_LOG: OnceLock<Arc<Mutex<Vec<CallLogEntry>>>> = OnceLock::new();
 static PHONE_DATA_UPDATE: OnceLock<Arc<Mutex<std::time::Instant>>> = OnceLock::new();
-
 // Track which device's phone data we have cached
 static PHONE_DATA_DEVICE_ID: OnceLock<Arc<Mutex<Option<String>>>> = OnceLock::new();
+
 // Track if initial sync has been done for each category
 static PHONE_SYNC_DONE: OnceLock<Arc<Mutex<PhoneSyncState>>> = OnceLock::new();
 
@@ -579,18 +567,6 @@ pub struct PhoneSyncState {
     pub messages_synced: bool,
     pub calls_synced: bool,
     pub contacts_synced: bool,
-}
-
-pub fn get_sdk_initialized() -> &'static Arc<Mutex<bool>> {
-    SDK_INITIALIZED.get_or_init(|| Arc::new(Mutex::new(false)))
-}
-
-pub fn set_sdk_initialized(value: bool) {
-    *get_sdk_initialized().lock_or_recover() = value;
-}
-
-pub fn is_sdk_initialized() -> bool {
-    *get_sdk_initialized().lock_or_recover()
 }
 
 pub fn get_discovery_active() -> &'static Arc<Mutex<bool>> {
@@ -643,14 +619,6 @@ pub struct SavedDeviceInfo {
     pub ip: String,
     pub port: u16,
     pub device_type: DeviceType,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct PreviewData {
-    pub filename: String,
-    pub remote_path: String,
-    pub mime_type: String,
-    pub data: std::sync::Arc<Vec<u8>>,
 }
 
 pub fn get_devices_store() -> &'static Arc<Mutex<HashMap<String, DeviceInfo>>> {
@@ -838,30 +806,6 @@ pub fn get_pending_pairings() -> &'static Arc<Mutex<HashSet<String>>> {
 
 pub fn get_file_transfer_requests() -> &'static Arc<Mutex<HashMap<String, FileTransferRequest>>> {
     FILE_TRANSFER_REQUESTS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
-}
-
-pub fn get_auto_accept_fingerprints() -> &'static Arc<Mutex<HashMap<String, std::time::Instant>>> {
-    AUTO_ACCEPT_FINGERPRINTS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
-}
-
-pub fn set_auto_accept_fingerprint(fingerprint: String) {
-    let mut store = get_auto_accept_fingerprints().lock_or_recover();
-    store.insert(fingerprint, std::time::Instant::now());
-}
-
-pub fn is_auto_accept_enabled(fingerprint: &str) -> bool {
-    let mut store = get_auto_accept_fingerprints().lock_or_recover();
-    if let Some(timestamp) = store.get(fingerprint) {
-        // Auto-accept expires after 30 seconds of inactivity
-        if timestamp.elapsed() < std::time::Duration::from_secs(30) {
-            // Update timestamp to extend window on activity
-            store.insert(fingerprint.to_string(), std::time::Instant::now());
-            return true;
-        } else {
-            store.remove(fingerprint);
-        }
-    }
-    false
 }
 
 pub fn get_current_media() -> &'static Arc<Mutex<Option<RemoteMedia>>> {
@@ -1206,10 +1150,6 @@ pub fn get_remote_search() -> &'static Arc<Mutex<RemoteSearchState>> {
 
 pub fn get_remote_search_update() -> &'static Arc<Mutex<std::time::Instant>> {
     REMOTE_SEARCH_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
-}
-
-pub fn get_preview_data() -> &'static Arc<Mutex<Option<PreviewData>>> {
-    PREVIEW_DATA.get_or_init(|| Arc::new(Mutex::new(None)))
 }
 
 pub fn get_thumbnails() -> &'static ThumbnailsMap {

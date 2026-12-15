@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use connected_core::MediaCommand;
 #[cfg(target_os = "linux")]
 use std::sync::OnceLock;
@@ -62,11 +63,6 @@ pub fn init_mpris(command_tx: std::sync::mpsc::Sender<MediaCommand>) -> bool {
     });
 
     true
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn init_mpris(_command_tx: std::sync::mpsc::Sender<MediaCommand>) -> bool {
-    false
 }
 
 #[cfg(target_os = "linux")]

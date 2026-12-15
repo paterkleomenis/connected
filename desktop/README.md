@@ -1,8 +1,8 @@
 # Connected Desktop
 
-The native GPUI desktop application for Connected (Linux, macOS and Windows).
-Linux release builds (AppImage, Flatpak, RPM, AUR and the Linux binary), the
-Windows MSIX and the macOS app bundle/DMG all package this app.
+The desktop application for Connected (Linux, macOS and Windows), built with
+Rust and GPUI. Linux release builds (AppImage, Flatpak, RPM, AUR and the Linux
+binary), the Windows MSIX and the macOS app bundle/DMG all package this app.
 
 ## Status
 
@@ -11,7 +11,6 @@ Feature set:
 - GPUI window with a custom titlebar, rounded client-side decorations and the
   native backdrop (Mutter `ext-background-effect-v1` blur on Wayland).
 - Dark / light / system themes with a working switcher.
-- All 51 SVG icons embedded from the original icon set.
 - Real application runtime: QUIC transport, mDNS discovery, pairing, device
   store, settings, clipboard monitor, MPRIS and the controller loop.
 - **Devices**: discovery, online/offline/discovered states, pairing mode,
@@ -24,10 +23,9 @@ Feature set:
 - **Files**: virtualised remote directory browser (only visible rows are laid
   out) with cached filtering/sorting, name/size/date sorting, hidden-file
   toggle, multi-select and bulk download, remote recursive search, per-file
-  download, and image thumbnails requested only for visible rows. Non-text
-  files open in the platform default application; video/audio stream through a
-  localhost HTTP range proxy. Text files keep an in-app preview with zoom,
-  navigation, save, and open-in-default-app.
+  download, and image thumbnails requested only for visible rows. Files open in
+  the platform default application; video/audio stream through a localhost HTTP
+  range proxy.
 - **Media**: now playing, play/pause/next/previous, volume, MPRIS bridge on
   Linux.
 - **Phone**: conversations + message thread + compose, contacts, call history,
@@ -40,16 +38,6 @@ Feature set:
   remote shutdown/restart/sign-out for desktop peers.
 - Single-instance wakeup, hidden autostart launch, close-to-tray when a tray
   is available, system notifications and in-app toasts.
-
-Known gaps (tracked for the beta):
-
-- Windows/macOS CI builds the app and packages it, but runtime behavior
-  (tray click handling, close-to-background, macOS vibrancy and the app menu)
-  still needs a manual pass on real hardware.
-- Linux packaging scripts build the GPUI binary and AppImage/Flatpak/RPM are
-  green in CI; a signed release run is still pending.
-- External drag-and-drop into the send dialog is not wired yet.
-- GPUI is pre-1.0. The dependency is pinned to `=0.3.0`.
 
 ## Performance
 
@@ -86,7 +74,7 @@ Requirements:
   cargo run -p connected-desktop
   ```
 
-The crate is in `default-members`, so a plain `cargo build` builds the GPUI
+The crate is in `default-members`, so a plain `cargo build` builds the desktop
 app. It can also be built explicitly with `-p connected-desktop`.
 
 ## Layout
@@ -95,13 +83,12 @@ app. It can also be built explicitly with `-p connected-desktop`.
 src/
   main.rs              window bootstrap, controller thread, single instance
   app.rs               root Render entity, CSD shell, 500 ms state tick
-  theme.rs             design tokens from styles.css
+  theme.rs             design tokens and theme resolution
   assets.rs            embedded icon AssetSource
-  icons_data.rs        generated; see tools/extract_icons.py
   tray.rs              Linux StatusNotifierItem (ksni); Windows/macOS tray-icon
   components/
-    controls.rs        buttons, toggle, progress bar, chips, helpers
-    icon.rs            generated icon enum + svg element
+    controls.rs        buttons, toggle, progress bar, helpers
+    icon.rs            icon enum + svg element
     input.rs           text input widget (IME, selection, clipboard, wrapping)
     sidebar.rs         local device card + navigation
     titlebar.rs        draggable titlebar and window controls
@@ -126,10 +113,4 @@ src/
   windows_audio.rs      |
   windows_firewall.rs   |
   macos_media.rs       /
-```
-
-## Regenerating icons
-
-```bash
-python3 tools/extract_icons.py
 ```

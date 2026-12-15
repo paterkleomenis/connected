@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["core", "desktop", "ffi"]
-# The native GPUI front-end is the only desktop application.
 default-members = ["core", "desktop", "ffi"]
 
 # GPUI redraws every frame, so unoptimised UI code is visibly janky. Optimise

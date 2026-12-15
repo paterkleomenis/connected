@@ -1,11 +1,7 @@
-// Design tokens are filled in incrementally as views are ported.
-#![allow(dead_code)]
-
-//! Design tokens ported from `desktop/assets/styles.css`.
+//! Theme design tokens and resolution.
 //!
 //! GPUI has no CSS cascade, so the palette, spacing scale, radii and type scale
-//! live here as a `Global` that views read during render. Keeping the names
-//! aligned with the CSS custom properties makes the port auditable.
+//! live here as a `Global` that views read during render.
 
 use gpui::{
     App, Background, BoxShadow, Global, Hsla, Rgba, Window, WindowAppearance, hsla,
@@ -72,6 +68,8 @@ impl ThemeMode {
 
 #[derive(Debug, Clone)]
 pub struct Theme {
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub mode: ThemeMode,
     pub dark: bool,
     /// Frosted-glass surfaces (dark theme + compositor blur enabled).
@@ -95,9 +93,13 @@ pub struct Theme {
 
     // Accents
     pub accent: Rgba,
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub accent_hover: Rgba,
     pub accent_light: Hsla,
     pub success: Rgba,
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub success_light: Hsla,
     pub warning: Rgba,
     pub error: Rgba,
@@ -114,6 +116,8 @@ pub struct Theme {
     pub shadow_strong: Hsla,
 
     // Scale
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub radius_xs: f32,
     pub radius_sm: f32,
     pub radius_md: f32,
@@ -128,14 +132,26 @@ pub struct Theme {
     pub text_md: f32,
     pub text_lg: f32,
     pub text_xl: f32,
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub text_2xl: f32,
     pub text_3xl: f32,
 
     // Device brands
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub device_android: Rgba,
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub device_ios: Rgba,
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub device_linux: Rgba,
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub device_windows: Rgba,
+    //Pending theme changes.
+    #[allow(dead_code)]
     pub device_macos: Rgba,
 }
 
@@ -283,7 +299,7 @@ impl Theme {
         }
     }
 
-    /// Sidebar background (`--bg-sidebar` / native glass).
+    /// Sidebar background (native glass when enabled).
     pub fn sidebar_bg(&self) -> Background {
         if self.glass {
             let strength = crate::state::get_blur_strength_setting().min(100);
@@ -368,8 +384,8 @@ pub fn resolve_ui(mode: ThemeMode, window: &Window, blur_enabled: bool) -> Theme
         let titlebar = (0.62 - 0.0028 * f32::from(strength)).clamp(0.12, 0.95);
 
         if theme.dark {
-            // Values from the original frosted-glass theme. Translucent surfaces
-            // let the compositor's blurred wallpaper show through as glass.
+            // Frosted-glass values. Translucent surfaces let the compositor's
+            // blurred wallpaper show through as glass.
             theme.app_bg = with_alpha(0x1c1c1e, alpha);
             theme.bg_secondary = with_alpha(0x1c1c1e, soft);
             theme.bg_tertiary = with_alpha(0x1c1c1e, 0.38);

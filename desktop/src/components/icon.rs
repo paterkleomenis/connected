@@ -1,119 +1,104 @@
-// @generated from desktop/src/components/icon.rs by tools/extract_icons.py
-#![allow(dead_code)]
 use gpui::{Hsla, IntoElement, SharedString, Styled, px, svg};
 
-/// All icons shipped with the app. Paths point at embedded SVG assets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IconName {
-    Android,
-    Ios,
-    Linux,
-    Windows,
-    Macos,
-    Tablet,
-    Desktop,
-    Laptop,
-    Tv,
-    Watch,
-    DeviceUnknown,
-    NavDevices,
-    NavSettings,
-    NavClipboard,
-    NavTransfers,
-    NavFiles,
-    NavMedia,
-    NavPhone,
-    File,
-    Folder,
-    Send,
-    Download,
-    Upload,
-    Sync,
-    Refresh,
-    Pair,
-    Unpair,
-    Back,
-    Close,
-    Check,
-    Warning,
-    Error,
-    ArrowRight,
-    Paste,
-    Play,
-    Pause,
-    Next,
-    Previous,
-    VolumeUp,
-    VolumeDown,
-    Music,
-    Fullscreen,
-    Call,
-    Message,
-    Contact,
-    Power,
-    Untrusted,
-    Searching,
-    Star,
-    Bell,
-    Logo,
+macro_rules! define_icons {
+    ($(
+        $(#[$meta:meta])*
+        $variant:ident => $file:literal,
+    )*) => {
+        /// All icons shipped with the app. Paths point at embedded SVG assets.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum IconName {
+            $(
+                $(#[$meta])*
+                $variant,
+            )*
+        }
+
+        impl IconName {
+            pub const ALL: &[IconName] = &[
+                $(IconName::$variant,)*
+            ];
+
+            pub fn from_path(path: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|icon| icon.path() == path)
+            }
+
+            pub fn path(self) -> &'static str {
+                match self {
+                    $(IconName::$variant => concat!("icons/", $file),)*
+                }
+            }
+
+            pub fn bytes(self) -> &'static [u8] {
+                match self {
+                    $(IconName::$variant => {
+                        include_bytes!(concat!("../../assets/icons/", $file))
+                    })*
+                }
+            }
+        }
+    };
 }
 
-impl IconName {
-    pub fn path(self) -> &'static str {
-        match self {
-            IconName::Android => "icons/android.svg",
-            IconName::Ios => "icons/ios.svg",
-            IconName::Linux => "icons/linux.svg",
-            IconName::Windows => "icons/windows.svg",
-            IconName::Macos => "icons/macos.svg",
-            IconName::Tablet => "icons/tablet.svg",
-            IconName::Desktop => "icons/desktop.svg",
-            IconName::Laptop => "icons/laptop.svg",
-            IconName::Tv => "icons/tv.svg",
-            IconName::Watch => "icons/watch.svg",
-            IconName::DeviceUnknown => "icons/device-unknown.svg",
-            IconName::NavDevices => "icons/nav-devices.svg",
-            IconName::NavSettings => "icons/nav-settings.svg",
-            IconName::NavClipboard => "icons/nav-clipboard.svg",
-            IconName::NavTransfers => "icons/nav-transfers.svg",
-            IconName::NavFiles => "icons/nav-files.svg",
-            IconName::NavMedia => "icons/nav-media.svg",
-            IconName::NavPhone => "icons/nav-phone.svg",
-            IconName::File => "icons/file.svg",
-            IconName::Folder => "icons/folder.svg",
-            IconName::Send => "icons/send.svg",
-            IconName::Download => "icons/download.svg",
-            IconName::Upload => "icons/upload.svg",
-            IconName::Sync => "icons/sync.svg",
-            IconName::Refresh => "icons/refresh.svg",
-            IconName::Pair => "icons/pair.svg",
-            IconName::Unpair => "icons/unpair.svg",
-            IconName::Back => "icons/back.svg",
-            IconName::Close => "icons/close.svg",
-            IconName::Check => "icons/check.svg",
-            IconName::Warning => "icons/warning.svg",
-            IconName::Error => "icons/error.svg",
-            IconName::ArrowRight => "icons/arrow-right.svg",
-            IconName::Paste => "icons/paste.svg",
-            IconName::Play => "icons/play.svg",
-            IconName::Pause => "icons/pause.svg",
-            IconName::Next => "icons/next.svg",
-            IconName::Previous => "icons/previous.svg",
-            IconName::VolumeUp => "icons/volume-up.svg",
-            IconName::VolumeDown => "icons/volume-down.svg",
-            IconName::Music => "icons/music.svg",
-            IconName::Fullscreen => "icons/fullscreen.svg",
-            IconName::Call => "icons/call.svg",
-            IconName::Message => "icons/message.svg",
-            IconName::Contact => "icons/contact.svg",
-            IconName::Power => "icons/power.svg",
-            IconName::Untrusted => "icons/untrusted.svg",
-            IconName::Searching => "icons/searching.svg",
-            IconName::Star => "icons/star.svg",
-            IconName::Bell => "icons/bell.svg",
-            IconName::Logo => "icons/logo.svg",
-        }
-    }
+define_icons! {
+    Android => "android.svg",
+    Ios => "ios.svg",
+    Linux => "linux.svg",
+    Windows => "windows.svg",
+    Macos => "macos.svg",
+    //Pending icon setting feature
+    #[allow(dead_code)]
+    Tablet => "tablet.svg",
+    Desktop => "desktop.svg",
+    //Pending icon setting feature
+    #[allow(dead_code)]
+    Laptop => "laptop.svg",
+    //Pending icon setting feature
+    #[allow(dead_code)]
+    Tv => "tv.svg",
+    //Pending icon setting feature
+    #[allow(dead_code)]
+    Watch => "watch.svg",
+    DeviceUnknown => "device-unknown.svg",
+    NavDevices => "nav-devices.svg",
+    NavSettings => "nav-settings.svg",
+    NavClipboard => "nav-clipboard.svg",
+    NavTransfers => "nav-transfers.svg",
+    NavFiles => "nav-files.svg",
+    NavMedia => "nav-media.svg",
+    NavPhone => "nav-phone.svg",
+    File => "file.svg",
+    Folder => "folder.svg",
+    Send => "send.svg",
+    Download => "download.svg",
+    Upload => "upload.svg",
+    Sync => "sync.svg",
+    Refresh => "refresh.svg",
+    Pair => "pair.svg",
+    Unpair => "unpair.svg",
+    Back => "back.svg",
+    Close => "close.svg",
+    Check => "check.svg",
+    Warning => "warning.svg",
+    Error => "error.svg",
+    ArrowRight => "arrow-right.svg",
+    Paste => "paste.svg",
+    Play => "play.svg",
+    Pause => "pause.svg",
+    Next => "next.svg",
+    Previous => "previous.svg",
+    VolumeUp => "volume-up.svg",
+    VolumeDown => "volume-down.svg",
+    Music => "music.svg",
+    Call => "call.svg",
+    Message => "message.svg",
+    Contact => "contact.svg",
+    Power => "power.svg",
+    Untrusted => "untrusted.svg",
+    Searching => "searching.svg",
+    Star => "star.svg",
+    Bell => "bell.svg",
+    Logo => "logo.svg",
 }
 
 pub fn icon(name: IconName, size: f32, color: impl Into<Hsla>) -> impl IntoElement {

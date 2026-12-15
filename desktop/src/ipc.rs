@@ -1,7 +1,7 @@
 //! Single-instance wakeup IPC.
 //!
 //! A second launch writes a wakeup marker and (on Unix) connects to the
-//! first instance's socket. The GPUI view polls [`take_wakeup_request`] on its
+//! first instance's socket. The UI polls [`take_wakeup_request`] on its
 //! tick and activates the window itself, so this module stays window-agnostic.
 
 use std::path::PathBuf;
@@ -18,7 +18,7 @@ static LAST_WAKEUP_MARKER: AtomicU64 = AtomicU64::new(0);
 
 fn connected_data_dir() -> PathBuf {
     let data_dir = dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
-    data_dir.join("connected-desktop-alpha")
+    data_dir.join("connected-desktop")
 }
 
 fn wakeup_marker_path() -> PathBuf {
@@ -89,12 +89,12 @@ pub fn window_is_alive() -> bool {
     WINDOW_ALIVE.load(Ordering::Acquire)
 }
 
-/// Ask the GPUI main thread to quit via its own event loop.
+/// Ask the UI main thread to quit via its own event loop.
 pub fn request_quit() {
     QUIT_REQUESTED.store(true, Ordering::Release);
 }
 
-/// Returns true once when the UI should quit the GPUI application.
+/// Returns true once when the UI should quit the desktop application.
 pub fn take_quit_request() -> bool {
     QUIT_REQUESTED.swap(false, Ordering::AcqRel)
 }

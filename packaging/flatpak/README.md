@@ -20,7 +20,7 @@ Manifests and metadata for the Flatpak packages.
 ## How it works
 
 - **Runtime**: `org.gnome.Platform//51` (ships the Wayland/X11, font and
-  Vulkan loader libraries the GPUI app links against). GNOME 51 sits on
+  Vulkan loader libraries the desktop app links against). GNOME 51 sits on
   Freedesktop 26.08, which is where the `rust-stable` toolchain extension
   comes from — no rustup, no downloads at build time.
 - **Dependencies**: all crates (including the `single-instance` git dep)

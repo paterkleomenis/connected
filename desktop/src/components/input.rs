@@ -107,7 +107,7 @@ actions!(
 
 #[derive(Clone, Debug)]
 pub enum TextInputEvent {
-    Submit(String),
+    Submit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,6 +285,8 @@ impl TextInput {
         self
     }
 
+    //Kept for the future.
+    #[allow(dead_code)]
     pub fn with_fill_height(mut self) -> Self {
         self.fill_height = true;
         self
@@ -295,6 +297,8 @@ impl TextInput {
         self
     }
 
+    //Kept for the future.
+    #[allow(dead_code)]
     pub fn with_font_size(mut self, font_size: f32) -> Self {
         self.font_size = font_size;
         self
@@ -302,10 +306,6 @@ impl TextInput {
 
     pub fn content(&self) -> &str {
         &self.content
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.content.is_empty()
     }
 
     pub fn set_content(
@@ -652,7 +652,7 @@ impl TextInput {
 
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<'_, Self>) {
         window.notify_text_input_changed(&self.focus_handle);
-        cx.emit(TextInputEvent::Submit(self.content.to_string()));
+        cx.emit(TextInputEvent::Submit);
     }
 
     fn on_mouse_down(

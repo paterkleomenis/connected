@@ -16,6 +16,8 @@ use crate::ipc;
 use crate::state::{self, DeviceInfo, LockOrRecover, PairingRequest};
 use crate::theme::{self, Theme, ThemeMode};
 
+const PHONE_AUTO_SYNC_INTERVAL: Duration = Duration::from_secs(300);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum View {
     Devices,
@@ -61,7 +63,6 @@ impl View {
 pub enum Dialog {
     None,
     RenameDevice,
-    SendClipboard { device_id: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,12 +130,9 @@ pub struct App {
     pub(crate) phone_tab: PhoneTab,
     pub(crate) selected_conversation: Option<String>,
     pub(crate) rename_input: Entity<TextInput>,
-    pub(crate) clipboard_input: Entity<TextInput>,
     pub(crate) clipboard_area_input: Entity<TextInput>,
     pub(crate) sms_input: Entity<TextInput>,
     pub(crate) file_search_input: Entity<TextInput>,
-    pub(crate) preview_zoom: f32,
-    pub(crate) preview_image: Option<(std::time::Instant, std::sync::Arc<gpui::Image>)>,
     pub(crate) show_hidden_files: bool,
     pub(crate) thumbnail_cache: std::collections::HashMap<String, std::sync::Arc<gpui::Image>>,
     pub(crate) thumbnail_requested: std::collections::HashMap<String, std::time::Instant>,
@@ -153,6 +151,7 @@ pub struct App {
     pub(crate) file_last_search_hidden: bool,
     last_devices_hash: u64,
     last_pairings_hash: u64,
+    last_phone_refresh: std::time::Instant,
     _poll_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
@@ -166,44 +165,6 @@ impl App {
         let devices = snapshot_devices();
         let last_devices_hash = devices_hash(&devices);
 
-        // Developer smoke-test hook: open a local file in the preview modal.
-        if let Ok(path) = std::env::var("CONNECTED_GPUI_PREVIEW")
-            && let Ok(data) = std::fs::read(&path)
-        {
-            let filename = std::path::Path::new(&path)
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| "preview".to_string());
-            let mime_type = mime_guess::from_path(&path)
-                .first_or_octet_stream()
-                .to_string();
-            *state::get_preview_data().lock_or_recover() = Some(state::PreviewData {
-                filename,
-                remote_path: path,
-                mime_type,
-                data: std::sync::Arc::new(data),
-            });
-            *state::get_preview_update().lock_or_recover() = std::time::Instant::now();
-        }
-
-        // Developer smoke-test hook: render a specific screen on launch.
-        let start_view = match std::env::var("CONNECTED_GPUI_VIEW").as_deref() {
-            Ok("transfers") => View::Transfers,
-            Ok("clipboard") => View::Clipboard,
-            Ok("files") => View::Files,
-            Ok("media") => View::Media,
-            Ok("phone") => View::Phone,
-            Ok("settings") => View::Settings,
-            _ => View::Devices,
-        };
-        let start_device = if start_view.is_device_tab() {
-            devices
-                .iter()
-                .find(|device| !device.ip.is_empty() && device.ip != "0.0.0.0")
-                .map(|device| device.id.clone())
-        } else {
-            None
-        };
         let pairing_requests = state::get_pairing_requests().lock_or_recover().clone();
         let last_pairings_hash = pairings_hash(&pairing_requests);
         let pairing_mode = *state::get_pairing_mode_state().lock_or_recover();
@@ -218,7 +179,6 @@ impl App {
         }
 
         let rename_input = cx.new(|cx| TextInput::new("Device name", cx));
-        let clipboard_input = cx.new(|cx| TextInput::new("Text to send", cx));
         let clipboard_area_input = cx.new(|cx| {
             TextInput::new("Enter text to send...", cx)
                 .with_multiline()
@@ -247,12 +207,12 @@ impl App {
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe(&rename_input, |this, _, event, cx| {
-            if matches!(event, TextInputEvent::Submit(_)) {
+            if matches!(event, TextInputEvent::Submit) {
                 this.commit_rename(cx);
             }
         }));
         subscriptions.push(cx.subscribe(&sms_input, |this, _, event, cx| {
-            if matches!(event, TextInputEvent::Submit(_)) {
+            if matches!(event, TextInputEvent::Submit) {
                 this.send_sms_from_input(cx);
             }
         }));
@@ -261,13 +221,9 @@ impl App {
         let files_scroll_bar = files_scroll.0.borrow().base_handle.clone();
 
         let mut app = Self {
-            view: if start_device.is_some() {
-                start_view
-            } else {
-                View::Devices
-            },
-            device_tab: start_view,
-            selected_device: start_device,
+            view: View::Devices,
+            device_tab: View::Devices,
+            selected_device: None,
             hovered_device: None,
             devices,
             pairing_requests,
@@ -278,12 +234,9 @@ impl App {
             phone_tab: PhoneTab::Messages,
             selected_conversation: None,
             rename_input,
-            clipboard_input,
             clipboard_area_input,
             sms_input,
             file_search_input,
-            preview_zoom: 1.0,
-            preview_image: None,
             show_hidden_files: false,
             thumbnail_cache: std::collections::HashMap::new(),
             thumbnail_requested: std::collections::HashMap::new(),
@@ -302,6 +255,7 @@ impl App {
             file_last_search_hidden: false,
             last_devices_hash,
             last_pairings_hash,
+            last_phone_refresh: std::time::Instant::now(),
             _poll_task: None,
             _subscriptions: subscriptions,
             _tasks: Vec::new(),
@@ -317,22 +271,6 @@ impl App {
         window.set_background_appearance(window_background(theme::get(cx).dark, blur_active()));
 
         window.on_window_should_close(cx, |window, _| crate::tray::close_window(window));
-
-        // Developer smoke-test hook: exercise close-to-tray on launch (once).
-        static AUTO_CLOSE_DONE: std::sync::atomic::AtomicBool =
-            std::sync::atomic::AtomicBool::new(false);
-        if std::env::var("CONNECTED_GPUI_AUTOCLOSE").is_ok()
-            && !AUTO_CLOSE_DONE.swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            let task = cx.spawn_in(window, async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
-                this.update_in(cx, |_this, window, _cx| {
-                    crate::tray::close_window(window);
-                })
-                .ok();
-            });
-            app._tasks.push(task);
-        }
 
         app._poll_task = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -354,6 +292,7 @@ impl App {
     fn poll_state(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) {
         // Global tray/IPC handling lives in `main` so it survives this window
         // closing to the tray.
+        state::cleanup_old_transfer_requests();
         let devices = snapshot_devices();
         let devices_hash = devices_hash(&devices);
         if devices_hash != self.last_devices_hash {
@@ -363,6 +302,7 @@ impl App {
                 && !self.devices.iter().any(|device| &device.id == selected)
             {
                 self.selected_device = None;
+                state::set_selected_device(None);
                 if self.view.is_device_tab() {
                     self.view = View::Devices;
                 }
@@ -390,6 +330,13 @@ impl App {
             self.discovery_active = discovery_active;
         }
 
+        if self.view == View::Phone
+            && self.selected_endpoint().is_some()
+            && self.last_phone_refresh.elapsed() >= PHONE_AUTO_SYNC_INTERVAL
+        {
+            self.auto_sync_phone(cx);
+        }
+
         // Transfer progress, media state, SMS data and file listings are all
         // global and change independently; a light 300 ms tick keeps them live.
         cx.notify();
@@ -404,6 +351,7 @@ impl App {
     pub(crate) fn set_view(&mut self, view: View, cx: &mut Context<'_, Self>) {
         if view == View::Devices {
             self.selected_device = None;
+            state::set_selected_device(None);
         }
         if self.view != view {
             self.view = view;
@@ -426,6 +374,7 @@ impl App {
             *state::get_current_remote_path().lock_or_recover() = "/".to_string();
         }
         self.selected_device = Some(id);
+        state::set_selected_device(self.selected_device_info().cloned());
         self.device_tab = View::Clipboard;
         self.view = View::Clipboard;
         self.phone_tab = if self
@@ -468,33 +417,6 @@ impl App {
             state::set_device_name_setting(name.clone());
             state::send_action(AppAction::RenameDevice { new_name: name });
         }
-        cx.notify();
-    }
-
-    pub(crate) fn open_preview(
-        &mut self,
-        ip: String,
-        port: u16,
-        remote_path: String,
-        filename: String,
-        cx: &mut Context<'_, Self>,
-    ) {
-        self.preview_zoom = 1.0;
-        self.preview_image = None;
-        state::send_action(AppAction::PreviewFile {
-            ip,
-            port,
-            remote_path,
-            filename,
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn close_preview(&mut self, cx: &mut Context<'_, Self>) {
-        state::send_action(AppAction::ClosePreview);
-        *state::get_preview_data().lock_or_recover() = None;
-        self.preview_zoom = 1.0;
-        self.preview_image = None;
         cx.notify();
     }
 
@@ -550,24 +472,6 @@ impl App {
             })
     }
 
-    pub(crate) fn open_send_clipboard_dialog(
-        &mut self,
-        device_id: String,
-        window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if let Some(current) = Self::read_clipboard_text(cx) {
-            self.clipboard_input
-                .update(cx, |input, cx| input.set_content(current, window, cx));
-        }
-        self.clipboard_input
-            .read(cx)
-            .focus_handle(cx)
-            .focus(window, cx);
-        self.dialog = Dialog::SendClipboard { device_id };
-        cx.notify();
-    }
-
     pub(crate) fn close_dialog(&mut self, cx: &mut Context<'_, Self>) {
         self.dialog = Dialog::None;
         cx.notify();
@@ -592,26 +496,6 @@ impl App {
         });
         // Stay on the current screen; the global transfer
         // bar shows progress and completion.
-        cx.notify();
-    }
-
-    pub(crate) fn send_clipboard_text(
-        &mut self,
-        device_id: &str,
-        text: String,
-        cx: &mut Context<'_, Self>,
-    ) {
-        let Some(device) = self.devices.iter().find(|device| device.id == device_id) else {
-            return;
-        };
-        if device.ip.is_empty() || device.ip == "0.0.0.0" {
-            return;
-        }
-        state::send_action(AppAction::SendClipboard {
-            ip: device.ip.clone(),
-            port: device.port,
-            text,
-        });
         cx.notify();
     }
 
@@ -685,35 +569,56 @@ impl App {
     }
 
     pub(crate) fn auto_sync_phone(&mut self, cx: &mut Context<'_, Self>) {
-        let Some((ip, port)) = self.selected_endpoint() else {
-            return;
-        };
-        match self.phone_tab {
-            PhoneTab::Messages => {
-                if state::get_auto_sync_messages()
-                    && state::get_phone_conversations()
-                        .lock_or_recover()
-                        .is_empty()
-                {
-                    state::send_action(AppAction::RequestConversationsSync { ip, port });
-                }
+        state::set_phone_data_device(self.selected_device.clone());
+
+        if let Some((ip, port)) = self.selected_endpoint() {
+            let refresh = self.last_phone_refresh.elapsed() >= PHONE_AUTO_SYNC_INTERVAL;
+            if refresh {
+                self.last_phone_refresh = std::time::Instant::now();
             }
-            PhoneTab::Calls => {
-                if state::get_auto_sync_calls()
-                    && state::get_phone_call_log().lock_or_recover().is_empty()
-                {
-                    state::send_action(AppAction::RequestCallLog {
-                        ip,
-                        port,
-                        limit: 200,
-                    });
+            let active_tab = self.phone_tab;
+            for (index, tab) in [
+                active_tab,
+                PhoneTab::Messages,
+                PhoneTab::Calls,
+                PhoneTab::Contacts,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                if index > 0 && tab == active_tab {
+                    continue;
                 }
-            }
-            PhoneTab::Contacts => {
-                if state::get_auto_sync_contacts()
-                    && state::get_phone_contacts().lock_or_recover().is_empty()
-                {
-                    state::send_action(AppAction::RequestContactsSync { ip, port });
+                match tab {
+                    PhoneTab::Messages => {
+                        if state::get_auto_sync_messages()
+                            && (refresh || !state::is_messages_synced())
+                        {
+                            state::send_action(AppAction::RequestConversationsSync {
+                                ip: ip.clone(),
+                                port,
+                            });
+                        }
+                    }
+                    PhoneTab::Calls => {
+                        if state::get_auto_sync_calls() && (refresh || !state::is_calls_synced()) {
+                            state::send_action(AppAction::RequestCallLog {
+                                ip: ip.clone(),
+                                port,
+                                limit: 200,
+                            });
+                        }
+                    }
+                    PhoneTab::Contacts => {
+                        if state::get_auto_sync_contacts()
+                            && (refresh || !state::is_contacts_synced())
+                        {
+                            state::send_action(AppAction::RequestContactsSync {
+                                ip: ip.clone(),
+                                port,
+                            });
+                        }
+                    }
                 }
             }
         }
@@ -723,13 +628,6 @@ impl App {
     pub(crate) fn refresh_devices(&mut self, cx: &mut Context<'_, Self>) {
         state::send_action(AppAction::RefreshDevices);
         state::send_action(AppAction::RefreshDiscovery);
-        cx.notify();
-    }
-
-    pub(crate) fn toggle_pairing_mode(&mut self, cx: &mut Context<'_, Self>) {
-        let next = !self.pairing_mode;
-        self.pairing_mode = next;
-        state::send_action(AppAction::SetPairingMode(next));
         cx.notify();
     }
 
@@ -847,7 +745,6 @@ impl App {
             self.render_dialog(&dialog, theme, window, cx)
                 .into_any_element()
         });
-        let preview_element = self.render_preview(theme, cx).into_any_element();
         let notification_element = self.render_notifications(theme).into_any_element();
         let pairing_element = (!self.pairing_requests.is_empty())
             .then(|| self.render_pairing_modal(theme, cx).into_any_element());
@@ -872,7 +769,7 @@ impl App {
             );
 
         if self.dialog == Dialog::None {
-            frame = frame.child(preview_element).child(notification_element);
+            frame = frame.child(notification_element);
         }
 
         if let Some(pairing_element) = pairing_element {

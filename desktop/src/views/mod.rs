@@ -5,6 +5,5 @@ pub mod files;
 pub mod media;
 pub mod notifications;
 pub mod phone;
-pub mod preview;
 pub mod settings;
 pub mod transfers;

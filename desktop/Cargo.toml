@@ -3,7 +3,6 @@ name = "connected-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "GPUI front-end for Connected (alpha)"
 publish = false
 
 [[bin]]

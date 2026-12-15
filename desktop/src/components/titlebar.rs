@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, FontWeight, IntoElement, MouseButton, Rgba, Window, WindowControlArea, div,
-    prelude::*, px, rgb, rgba,
+    FontWeight, IntoElement, MouseButton, Rgba, Window, WindowControlArea, div, prelude::*, px,
+    rgb, rgba,
 };
 
 use crate::app::App;
@@ -21,10 +21,12 @@ fn titlebar_text() -> Rgba {
     rgb(0xf5f5f7)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn titlebar_muted() -> Rgba {
     rgba(0xffffffa8)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn titlebar_hover() -> Rgba {
     rgba(0xffffff1f)
 }
@@ -118,12 +120,17 @@ pub fn titlebar(theme: &Theme, is_maximized: bool) -> impl IntoElement {
     bar
 }
 
+#[cfg(not(target_os = "macos"))]
 const MINIMIZE_SVG: &[u8] = include_bytes!("../../assets/window/minimize.svg");
+#[cfg(not(target_os = "macos"))]
 const MAXIMIZE_SVG: &[u8] = include_bytes!("../../assets/window/maximize.svg");
+#[cfg(not(target_os = "macos"))]
 const RESTORE_SVG: &[u8] = include_bytes!("../../assets/window/restore.svg");
+#[cfg(not(target_os = "macos"))]
 const CLOSE_SVG: &[u8] = include_bytes!("../../assets/window/close.svg");
 
-fn window_glyph(data: &'static [u8], _theme: &Theme) -> AnyElement {
+#[cfg(not(target_os = "macos"))]
+fn window_glyph(data: &'static [u8], _theme: &Theme) -> gpui::AnyElement {
     gpui::svg()
         .data(data)
         .size(px(11.0))
@@ -131,14 +138,17 @@ fn window_glyph(data: &'static [u8], _theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-fn maximize_glyph(theme: &Theme) -> AnyElement {
+#[cfg(not(target_os = "macos"))]
+fn maximize_glyph(theme: &Theme) -> gpui::AnyElement {
     window_glyph(MAXIMIZE_SVG, theme)
 }
 
-fn restore_glyph(theme: &Theme) -> AnyElement {
+#[cfg(not(target_os = "macos"))]
+fn restore_glyph(theme: &Theme) -> gpui::AnyElement {
     window_glyph(RESTORE_SVG, theme)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn control_button(
     id: &'static str,
     hover_bg: Rgba,

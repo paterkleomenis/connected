@@ -3,32 +3,30 @@ use crate::fs_provider::DesktopFilesystemProvider;
 use crate::mpris_server::bus_name;
 use crate::mpris_server::{MprisUpdate, send_mpris_update};
 use crate::state::{
-    DeviceInfo, FileTransferRequest, LockOrRecover, PairingRequest, PreviewData, RemoteMedia,
-    SavedDeviceInfo, TransferStatus, add_actionable_notification, add_file_transfer_request,
-    add_notification, add_open_file_notification, find_device_id_by_name, flush_settings,
-    get_auto_sync_messages, get_autostart_enabled_setting, get_clipboard_sync_enabled,
-    get_current_media, get_current_remote_files, get_current_remote_path, get_device_name_setting,
-    get_devices_store, get_download_directory_setting, get_last_clipboard,
-    get_last_remote_clipboard_content, get_last_remote_media_device_id, get_last_remote_update,
-    get_live_incoming_transfer_ids, get_live_outgoing_transfer_ids, get_media_enabled,
-    get_pairing_mode_enabled_setting, get_pairing_mode_state, get_pairing_requests,
-    get_pending_pairings, get_phone_conversations, get_phone_data_update, get_phone_messages,
-    get_preview_data, get_remote_commands_enabled, get_remote_files_update,
-    get_remote_input_enabled_setting, get_remote_search, get_remote_search_update,
-    get_saved_devices_setting, get_transfer_status, is_auto_accept_enabled, mark_calls_synced,
+    DeviceInfo, FileTransferRequest, LockOrRecover, PairingRequest, RemoteMedia, SavedDeviceInfo,
+    TransferStatus, add_actionable_notification, add_file_transfer_request, add_notification,
+    add_open_file_notification, find_device_id_by_name, flush_settings, get_auto_sync_messages,
+    get_autostart_enabled_setting, get_clipboard_sync_enabled, get_current_media,
+    get_current_remote_files, get_current_remote_path, get_device_name_setting, get_devices_store,
+    get_download_directory_setting, get_last_clipboard, get_last_remote_clipboard_content,
+    get_last_remote_media_device_id, get_last_remote_update, get_live_incoming_transfer_ids,
+    get_live_outgoing_transfer_ids, get_media_enabled, get_pairing_mode_enabled_setting,
+    get_pairing_mode_state, get_pairing_requests, get_pending_pairings, get_phone_conversations,
+    get_phone_data_update, get_phone_messages, get_remote_commands_enabled,
+    get_remote_files_update, get_remote_input_enabled_setting, get_remote_search,
+    get_remote_search_update, get_saved_devices_setting, get_transfer_status, mark_calls_synced,
     mark_contacts_synced, mark_messages_synced, notify_ui_state_changed,
     remove_device_from_settings, remove_file_transfer_request, remove_transfer_path,
     save_device_to_settings, set_active_incoming_transfer_id, set_active_outgoing_transfer_id,
     set_autostart_enabled_setting, set_device_name_setting, set_discovery_active,
     set_download_directory_setting, set_last_remote_clipboard_content,
     set_pairing_mode_enabled_setting, set_pairing_mode_state, set_phone_call_log,
-    set_phone_contacts, set_phone_conversations, set_phone_messages, set_sdk_initialized,
-    set_shared_folder_setting, set_transfer_status, store_transfer_path,
+    set_phone_contacts, set_phone_conversations, set_phone_messages, set_shared_folder_setting,
+    set_transfer_status, store_transfer_path,
 };
 use crate::utils::{get_hostname, get_system_clipboard, set_system_clipboard};
 use connected_core::filesystem::{FsEntry, FsEntryType};
 use connected_core::telephony::TelephonyMessage;
-#[cfg(not(target_os = "windows"))]
 use connected_core::update::UpdateChecker;
 #[cfg(target_os = "macos")]
 use connected_core::update::install_macos_update;
@@ -217,12 +215,6 @@ pub enum AppAction {
         port: u16,
         entries: Vec<FsEntry>,
     },
-    PreviewFile {
-        ip: String,
-        port: u16,
-        remote_path: String,
-        filename: String,
-    },
     OpenRemoteFile {
         ip: String,
         port: u16,
@@ -234,7 +226,6 @@ pub enum AppAction {
         port: u16,
         path: String,
     },
-    ClosePreview,
     ToggleMediaControl {
         enabled: bool,
         notify: bool,
@@ -245,6 +236,7 @@ pub enum AppAction {
         port: u16,
         command: MediaCommand,
     },
+    #[cfg(target_os = "linux")]
     ControlRemoteMedia(MediaCommand),
     SendRemoteCommand {
         ip: String,
@@ -981,36 +973,29 @@ fn spawn_event_loop(
                         continue;
                     }
 
-                    if is_auto_accept_enabled(&from_fingerprint) {
-                        info!("Auto-accepting transfer {} from {}", filename, from_device);
-                        if let Err(e) = c_clone.accept_file_transfer(&id) {
-                            error!("Failed to auto-accept transfer: {}", e);
-                        }
-                    } else {
-                        *get_transfer_status().lock_or_recover() = TransferStatus::Pending {
-                            transfer_id: id.clone(),
-                            filename: filename.clone(),
-                            from_device: from_device.clone(),
-                        };
+                    *get_transfer_status().lock_or_recover() = TransferStatus::Pending {
+                        transfer_id: id.clone(),
+                        filename: filename.clone(),
+                        from_device: from_device.clone(),
+                    };
 
-                        add_actionable_notification(
-                            "File Transfer Request",
-                            &format!(
-                                "{} wants to send {} ({} bytes)",
-                                from_device, filename, size
-                            ),
-                            "",
-                        );
-                        // Store the request for UI to display
-                        add_file_transfer_request(FileTransferRequest {
-                            id: id.clone(),
-                            filename,
-                            size,
-                            from_device,
-                            from_fingerprint,
-                            timestamp: Instant::now(),
-                        });
-                    }
+                    add_actionable_notification(
+                        "File Transfer Request",
+                        &format!(
+                            "{} wants to send {} ({} bytes)",
+                            from_device, filename, size
+                        ),
+                        "",
+                    );
+                    // Store the request for UI to display
+                    add_file_transfer_request(FileTransferRequest {
+                        id: id.clone(),
+                        filename,
+                        size,
+                        from_device,
+                        from_fingerprint,
+                        timestamp: Instant::now(),
+                    });
                 }
                 ConnectedEvent::MediaControl { from_device, event } => {
                     info!("EVENT: Received MediaControl event from {}", from_device);
@@ -1565,8 +1550,6 @@ async fn start_core(name: String) -> Option<Arc<ConnectedClient>> {
                 );
             }
 
-            // Mark SDK as initialized and discovery as active
-            set_sdk_initialized(true);
             set_discovery_active(true);
 
             // Register Filesystem Provider
@@ -2309,81 +2292,6 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                     });
                 }
             }
-            AppAction::PreviewFile {
-                ip,
-                port,
-                remote_path,
-                filename,
-            } => {
-                if let Some(c) = &client {
-                    let c = c.clone();
-                    let ip_str = ip.clone();
-                    tokio::spawn(async move {
-                        if let Ok(ip_addr) = ip_str.parse() {
-                            let temp_dir = std::env::temp_dir();
-                            let local_path = temp_dir
-                                .join(format!("connected-preview-{}.tmp", uuid::Uuid::new_v4()));
-
-                            add_notification("Preview", &format!("Loading {}...", filename), "");
-
-                            match c
-                                .fs_download_file(
-                                    ip_addr,
-                                    port,
-                                    remote_path.clone(),
-                                    local_path.clone(),
-                                )
-                                .await
-                            {
-                                Ok(bytes) => {
-                                    // Cap previews to bound memory and DOM/base64 size;
-                                    // larger files should be transferred, not previewed.
-                                    const MAX_PREVIEW_BYTES: u64 = 32 * 1024 * 1024;
-                                    if bytes > MAX_PREVIEW_BYTES {
-                                        let _ = tokio::fs::remove_file(&local_path).await;
-                                        add_notification(
-                                            "Preview Too Large",
-                                            &format!(
-                                                "{} is {} MB — preview is limited to {} MB",
-                                                filename,
-                                                bytes / (1024 * 1024),
-                                                MAX_PREVIEW_BYTES / (1024 * 1024)
-                                            ),
-                                            "",
-                                        );
-                                        return;
-                                    }
-                                    // Read BEFORE deleting the temp file.
-                                    let read_res = tokio::fs::read(&local_path).await;
-                                    let _ = tokio::fs::remove_file(&local_path).await;
-
-                                    if let Ok(data) = read_res {
-                                        let mime = mime_guess::from_path(&filename)
-                                            .first_or_octet_stream()
-                                            .to_string();
-
-                                        *get_preview_data().lock_or_recover() = Some(PreviewData {
-                                            filename,
-                                            remote_path,
-                                            mime_type: mime,
-                                            data: std::sync::Arc::new(data),
-                                        });
-                                        *crate::state::get_preview_update().lock_or_recover() =
-                                            std::time::Instant::now();
-                                    } else {
-                                        add_notification("Preview", "Failed to read file", "");
-                                    }
-                                }
-                                Err(e) => {
-                                    let _ = tokio::fs::remove_file(&local_path).await;
-                                    error!("Failed to preview file: {}", e);
-                                    add_notification("Preview Failed", &e.to_string(), "");
-                                }
-                            }
-                        }
-                    });
-                }
-            }
             AppAction::OpenRemoteFile {
                 ip,
                 port,
@@ -2453,10 +2361,6 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                         }
                     });
                 }
-            }
-            AppAction::ClosePreview => {
-                *get_preview_data().lock_or_recover() = None;
-                *crate::state::get_preview_update().lock_or_recover() = std::time::Instant::now();
             }
             AppAction::ToggleMediaControl { enabled, notify } => {
                 *get_media_enabled().lock_or_recover() = enabled;
@@ -2702,6 +2606,7 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                     });
                 }
             }
+            #[cfg(target_os = "linux")]
             AppAction::ControlRemoteMedia(command) => {
                 if let Some(c) = &client {
                     let device = {
@@ -3034,105 +2939,107 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                 }
             }
             AppAction::CheckForUpdates => {
-                #[cfg(target_os = "windows")]
-                {
+                if let Some(store) = crate::utils::updates_managed_by() {
                     add_notification(
                         "Updates",
-                        "Windows updates are managed by Microsoft Store.",
+                        &format!(
+                            "Updates are managed by {store}. Use your software center to update Connected."
+                        ),
                         "",
                     );
-                }
+                } else {
+                    tokio::spawn(async move {
+                        let platform = if cfg!(target_os = "linux") {
+                            "linux"
+                        } else if cfg!(target_os = "macos") {
+                            "macos"
+                        } else if cfg!(target_os = "windows") {
+                            "windows"
+                        } else {
+                            "unknown"
+                        };
 
-                #[cfg(not(target_os = "windows"))]
-                {
-                    if let Some(store) = crate::utils::updates_managed_by() {
-                        add_notification(
-                            "Updates",
-                            &format!(
-                                "Updates are managed by {store}. Use your software center to update Connected."
-                            ),
-                            "",
-                        );
-                    } else {
-                        tokio::spawn(async move {
-                            let platform = if cfg!(target_os = "linux") {
-                                "linux"
-                            } else if cfg!(target_os = "macos") {
-                                "macos"
-                            } else if cfg!(target_os = "windows") {
-                                "windows"
-                            } else {
-                                "unknown"
-                            };
+                        let current_version = env!("CARGO_PKG_VERSION").to_string();
 
-                            let current_version = env!("CARGO_PKG_VERSION").to_string();
-
-                            match UpdateChecker::check_for_updates(
-                                current_version,
-                                platform.to_string(),
-                            )
-                            .await
-                            {
-                                Ok(info) => {
-                                    *crate::state::get_update_info().lock_or_recover() =
-                                        Some(info.clone());
-                                    if info.has_update {
-                                        add_notification(
-                                            "Update Available",
-                                            &format!(
-                                                "Version {} is available",
-                                                info.latest_version
-                                            ),
-                                            "",
-                                        );
-                                    } else {
-                                        add_notification("Updates", "You are up to date", "");
-                                    }
-                                }
-                                Err(e) => {
-                                    error!("Update check failed: {}", e);
-                                    add_notification("Update Check Failed", &e.to_string(), "");
+                        match UpdateChecker::check_for_updates(
+                            current_version,
+                            platform.to_string(),
+                        )
+                        .await
+                        {
+                            Ok(info) => {
+                                *crate::state::get_update_info().lock_or_recover() =
+                                    Some(info.clone());
+                                if info.has_update {
+                                    add_notification(
+                                        "Update Available",
+                                        &format!("Version {} is available", info.latest_version),
+                                        "",
+                                    );
+                                } else {
+                                    add_notification("Updates", "You are up to date", "");
                                 }
                             }
-                        });
-                    }
+                            Err(e) => {
+                                error!("Update check failed: {}", e);
+                                add_notification("Update Check Failed", &e.to_string(), "");
+                            }
+                        }
+                    });
                 }
             }
             AppAction::PerformUpdate => {
-                #[cfg(target_os = "windows")]
-                {
+                if let Some(store) = crate::utils::updates_managed_by() {
                     add_notification(
                         "Updates",
-                        "Windows updates are managed by Microsoft Store.",
+                        &format!(
+                            "Updates are managed by {store}. Use your software center to update Connected."
+                        ),
                         "",
                     );
-                }
+                } else {
+                    let info_opt = crate::state::get_update_info().lock_or_recover().clone();
+                    if let Some(info) = info_opt {
+                        if let Some(url) = info.download_url {
+                            #[cfg(target_os = "macos")]
+                            {
+                                add_notification("Updates", "Downloading update…", "");
+                                let url_clone = url.clone();
+                                tokio::spawn(async move {
+                                    match install_macos_update(&url_clone).await {
+                                        Ok(()) => {
+                                            info!("macOS update installed, restarting…");
+                                        }
+                                        Err(e) => {
+                                            error!("macOS update failed: {}", e);
+                                            add_notification("Update Failed", &e.to_string(), "");
+                                        }
+                                    }
+                                });
+                            }
 
-                #[cfg(not(target_os = "windows"))]
-                {
-                    if let Some(store) = crate::utils::updates_managed_by() {
-                        add_notification(
-                            "Updates",
-                            &format!(
-                                "Updates are managed by {store}. Use your software center to update Connected."
-                            ),
-                            "",
-                        );
-                    } else {
-                        let info_opt = crate::state::get_update_info().lock_or_recover().clone();
-                        if let Some(info) = info_opt {
-                            if let Some(url) = info.download_url {
-                                #[cfg(target_os = "macos")]
-                                {
+                            #[cfg(target_os = "linux")]
+                            {
+                                if is_running_as_appimage() || is_installed_via_flatpak() {
+                                    let label = if is_running_as_appimage() {
+                                        "AppImage"
+                                    } else {
+                                        "Flatpak"
+                                    };
                                     add_notification("Updates", "Downloading update…", "");
                                     let url_clone = url.clone();
                                     tokio::spawn(async move {
-                                        match install_macos_update(&url_clone).await {
+                                        let result = if is_running_as_appimage() {
+                                            install_linux_appimage_update(&url_clone).await
+                                        } else {
+                                            install_linux_flatpak_update(&url_clone).await
+                                        };
+                                        match result {
                                             Ok(()) => {
-                                                info!("macOS update installed, restarting…");
+                                                info!("{} update installed, restarting…", label);
                                             }
                                             Err(e) => {
-                                                error!("macOS update failed: {}", e);
+                                                error!("{} update failed: {}", label, e);
                                                 add_notification(
                                                     "Update Failed",
                                                     &e.to_string(),
@@ -3141,67 +3048,23 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                                             }
                                         }
                                     });
-                                }
-
-                                #[cfg(target_os = "linux")]
-                                {
-                                    if is_running_as_appimage() || is_installed_via_flatpak() {
-                                        let label = if is_running_as_appimage() {
-                                            "AppImage"
-                                        } else {
-                                            "Flatpak"
-                                        };
-                                        add_notification("Updates", "Downloading update…", "");
-                                        let url_clone = url.clone();
-                                        tokio::spawn(async move {
-                                            let result = if is_running_as_appimage() {
-                                                install_linux_appimage_update(&url_clone).await
-                                            } else {
-                                                install_linux_flatpak_update(&url_clone).await
-                                            };
-                                            match result {
-                                                Ok(()) => {
-                                                    info!(
-                                                        "{} update installed, restarting…",
-                                                        label
-                                                    );
-                                                }
-                                                Err(e) => {
-                                                    error!("{} update failed: {}", label, e);
-                                                    add_notification(
-                                                        "Update Failed",
-                                                        &e.to_string(),
-                                                        "",
-                                                    );
-                                                }
-                                            }
-                                        });
-                                    } else {
-                                        info!("Opening update URL: {}", url);
-                                        if let Err(e) =
-                                            std::process::Command::new("xdg-open").arg(&url).spawn()
-                                        {
-                                            error!("Failed to open update URL: {}", e);
-                                            add_notification(
-                                                "Update",
-                                                "Failed to open update URL",
-                                                "",
-                                            );
-                                        }
+                                } else {
+                                    info!("Opening update URL: {}", url);
+                                    if let Err(e) =
+                                        std::process::Command::new("xdg-open").arg(&url).spawn()
+                                    {
+                                        error!("Failed to open update URL: {}", e);
+                                        add_notification("Update", "Failed to open update URL", "");
                                     }
                                 }
-
-                                #[cfg(not(any(
-                                    target_os = "linux",
-                                    target_os = "macos",
-                                    target_os = "windows"
-                                )))]
-                                {
-                                    info!("Opening update URL: {}", url);
-                                }
-                            } else {
-                                add_notification("Update", "No download URL found", "");
                             }
+
+                            #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                            {
+                                info!("Opening update URL: {}", url);
+                            }
+                        } else {
+                            add_notification("Update", "No download URL found", "");
                         }
                     }
                 }

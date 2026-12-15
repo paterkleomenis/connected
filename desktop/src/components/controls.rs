@@ -8,6 +8,8 @@ pub enum ButtonVariant {
     Primary,
     Secondary,
     Ghost,
+    //Pending button refactor.
+    #[allow(dead_code)]
     Danger,
 }
 
@@ -68,6 +70,8 @@ pub fn button(
         .child(label)
 }
 
+//Pending button refactor.
+#[allow(dead_code)]
 pub fn icon_button(
     theme: &Theme,
     id: impl Into<ElementId>,
@@ -155,56 +159,8 @@ pub fn progress_bar(theme: &Theme, percent: f32) -> impl IntoElement {
         )
 }
 
-pub fn chip(theme: &Theme, label: impl Into<gpui::SharedString>) -> impl IntoElement {
-    div()
-        .h(px(26.0))
-        .px(px(10.0))
-        .flex()
-        .items_center()
-        .rounded(px(999.0))
-        .bg(theme.bg_tertiary)
-        .text_size(px(theme.text_xs))
-        .text_color(theme.text_secondary)
-        .child(label.into())
-}
-
-pub fn section_label(theme: &Theme, label: &'static str) -> impl IntoElement {
-    div()
-        .text_size(px(theme.text_xs))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(theme.text_tertiary)
-        .child(label.to_uppercase())
-}
-
-pub fn empty_state(
-    theme: &Theme,
-    name: IconName,
-    title: impl Into<gpui::SharedString>,
-    hint: impl Into<gpui::SharedString>,
-) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .items_center()
-        .justify_center()
-        .gap(px(8.0))
-        .child(icon(name, 40.0, theme.text_tertiary))
-        .child(
-            div()
-                .text_size(px(theme.text_lg))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.text_primary)
-                .child(title.into()),
-        )
-        .child(
-            div()
-                .text_size(px(theme.text_sm))
-                .text_color(theme.text_tertiary)
-                .child(hint.into()),
-        )
-}
-
+//Pending card refactor.
+#[allow(dead_code)]
 pub fn card(theme: &Theme) -> gpui::Div {
     div()
         .flex()
@@ -216,6 +172,8 @@ pub fn card(theme: &Theme) -> gpui::Div {
         .shadow(theme.card_shadow())
 }
 
+//Pending status dot refactor.
+#[allow(dead_code)]
 pub fn status_dot(color: Rgba) -> AnyElement {
     div()
         .flex_none()
@@ -227,17 +185,14 @@ pub fn status_dot(color: Rgba) -> AnyElement {
 
 pub fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
+    if bytes == 0 {
+        return "0 B".to_string();
     }
-    if unit == 0 {
-        format!("{} {}", value as u64, UNITS[unit])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
+    let unit = ((bytes as f64).log(1024.0).floor() as usize).min(UNITS.len() - 1);
+    let value = bytes as f64 / 1024f64.powi(unit as i32);
+    let formatted = format!("{value:.1}");
+    let formatted = formatted.strip_suffix(".0").unwrap_or(&formatted);
+    format!("{formatted} {}", UNITS[unit])
 }
 
 pub fn format_timestamp_ms(timestamp_ms: u64) -> String {

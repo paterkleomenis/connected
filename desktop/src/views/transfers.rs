@@ -1,7 +1,7 @@
 use gpui::{AnyElement, Context, FontWeight, IntoElement, Stateful, div, prelude::*, px};
 
 use crate::app::App;
-use crate::components::controls::{progress_bar, round_icon_button};
+use crate::components::controls::{format_bytes, progress_bar, round_icon_button};
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
 use crate::state::{self, FileTransferRequest, LockOrRecover, TransferStatus};
@@ -844,19 +844,4 @@ fn danger_button(theme: &Theme, id: &'static str, label: &'static str) -> Statef
         .cursor_pointer()
         .hover(|style| style.bg(theme.error.opacity(0.28)))
         .child(label)
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{} {}", value as u64, UNITS[unit])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
 }

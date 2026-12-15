@@ -55,9 +55,10 @@ I shared through it and files I receive get saved wherever I pick — same
 reason a file manager wants host access. Transfers are p2p over QUIC,
 encrypted, no server in the middle.
 
-Both `--socket=wayland` and `--socket=x11` (plus `--share=ipc`): the webview
-renders through the Wayland socket; clipboard sync needs the X11 clipboard
-because GNOME/Mutter does not implement the Wayland data-control protocol that
+Both `--socket=wayland` and `--socket=x11` (plus `--share=ipc`): the app
+renders natively through the Wayland socket; clipboard sync needs the X11
+clipboard because GNOME/Mutter does not implement the Wayland data-control
+protocol that
 `arboard` tries first, and the app then falls back to X11. `--socket=fallback-x11`
 with `--socket=wayland` would hide the X11 socket on a Wayland session and
 break clipboard sync. See `ClipboardCache` in `desktop/src/utils.rs`. Flathub's

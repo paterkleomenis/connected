@@ -323,9 +323,8 @@ fn file_row(
 ) -> AnyElement {
     let is_dir = matches!(entry.entry_type, FsEntryType::Directory);
     let open_path = entry.path.clone();
-    let preview_path = entry.path.clone();
-    let preview_name = entry.name.clone();
-    let preview_endpoint = endpoint.cloned();
+    let file_name = entry.name.clone();
+    let file_endpoint = endpoint.cloned();
     let download_path = entry.path.clone();
     let download_name = entry.name.clone();
     let download_endpoint = endpoint.cloned();
@@ -435,18 +434,14 @@ fn file_row(
         .on_click(cx.listener(move |this, _, _, cx| {
             if is_dir {
                 this.open_remote_path(open_path.clone(), cx);
-            } else if let Some((ip, port)) = preview_endpoint.clone() {
-                if opens_externally(&preview_name) {
-                    state::send_action(AppAction::OpenRemoteFile {
-                        ip,
-                        port,
-                        remote_path: preview_path.clone(),
-                        filename: preview_name.clone(),
-                    });
-                    cx.notify();
-                } else {
-                    this.open_preview(ip, port, preview_path.clone(), preview_name.clone(), cx);
-                }
+            } else if let Some((ip, port)) = file_endpoint.clone() {
+                state::send_action(AppAction::OpenRemoteFile {
+                    ip,
+                    port,
+                    remote_path: open_path.clone(),
+                    filename: file_name.clone(),
+                });
+                cx.notify();
             }
         }))
         .into_any_element()
@@ -934,15 +929,6 @@ fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
-}
-
-/// Images, video, audio, PDFs, archives, office documents and anything else
-/// that is not text are handed to the platform's default application. Text
-/// files keep the in-app preview.
-fn opens_externally(name: &str) -> bool {
-    let mime = mime_guess::from_path(name).first_or_octet_stream();
-    let essence = mime.essence_str();
-    !(essence.starts_with("text/") || essence.contains("json") || essence.contains("xml"))
 }
 
 fn parent_path(path: &str) -> String {

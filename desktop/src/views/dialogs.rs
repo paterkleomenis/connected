@@ -17,9 +17,6 @@ impl App {
         let body: AnyElement = match dialog {
             Dialog::None => return div().into_any_element(),
             Dialog::RenameDevice => self.rename_dialog_body(theme, window, cx),
-            Dialog::SendClipboard { device_id } => {
-                self.send_clipboard_dialog_body(device_id, theme, window, cx)
-            }
         };
 
         div()
@@ -106,67 +103,6 @@ impl App {
                 .child(
                     button(theme, "rename-save", "Save", ButtonVariant::Primary)
                         .on_click(cx.listener(|this, _, _, cx| this.commit_rename(cx))),
-                ),
-        )
-        .into_any_element()
-    }
-
-    fn send_clipboard_dialog_body(
-        &mut self,
-        device_id: &str,
-        theme: &Theme,
-        _window: &mut Window,
-        cx: &mut Context<'_, Self>,
-    ) -> AnyElement {
-        let send_id = device_id.to_string();
-
-        Self::dialog_card(
-            theme,
-            "Send clipboard",
-            "The text is sent directly to the selected device.",
-        )
-        .child(self.clipboard_input.clone())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    button(
-                        theme,
-                        "clipboard-current",
-                        "Use current clipboard",
-                        ButtonVariant::Secondary,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let Some(current) = Self::read_clipboard_text(cx) else {
-                            return;
-                        };
-                        this.clipboard_input
-                            .update(cx, |input, cx| input.set_content(current, window, cx));
-                        cx.notify();
-                    })),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .child(
-                            button(theme, "clipboard-cancel", "Cancel", ButtonVariant::Ghost)
-                                .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))),
-                        )
-                        .child(
-                            button(theme, "clipboard-send", "Send", ButtonVariant::Primary)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let text = this.clipboard_input.read(cx).content().to_string();
-                                    if !text.is_empty() {
-                                        this.send_clipboard_text(&send_id, text, cx);
-                                    }
-                                    this.close_dialog(cx);
-                                })),
-                        ),
                 ),
         )
         .into_any_element()

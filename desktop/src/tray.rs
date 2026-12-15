@@ -1,5 +1,5 @@
-//! Linux StatusNotifierItem tray (ksni). Windows/macOS tray support is a
-//! follow-up; the settings toggle is a no-op there for now.
+//! System tray integration: StatusNotifierItem via ksni on Linux, tray-icon on
+//! Windows and macOS.
 
 #[cfg(target_os = "linux")]
 mod imp {

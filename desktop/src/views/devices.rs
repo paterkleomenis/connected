@@ -183,9 +183,9 @@ fn dot(theme: &Theme, id: &'static str, offset: f32) -> impl IntoElement {
                     .repeat_synced()
                     .with_max_fps(30.0),
                 move |el, t| {
-                    // Mirrors the CSS bounce-dot keyframes (0/80/100% at
-                    // scale 0.6, 40% at scale 1) with a negative per-dot
-                    // delay so the three dots bounce in sequence.
+                    // Bounce-dot keyframes (0/80/100% at scale 0.6, 40% at
+                    // scale 1) with a negative per-dot delay so the three dots
+                    // bounce in sequence.
                     let phase = (t + offset) % 1.0;
                     let smooth = |k: f32| k * k * (3.0 - 2.0 * k);
                     let (scale, opacity) = if phase <= 0.4 {
@@ -685,9 +685,4 @@ pub(crate) fn device_visual(device: &DeviceInfo) -> (IconName, u32) {
         DeviceType::MacOS => (IconName::Macos, 0xa2aaad),
         DeviceType::Unknown => (IconName::DeviceUnknown, 0xa1a1a6),
     }
-}
-
-fn short_fingerprint(fingerprint: &str) -> String {
-    let trimmed: String = fingerprint.chars().take(16).collect();
-    format!("Fingerprint {}", trimmed)
 }

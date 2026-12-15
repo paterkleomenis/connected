@@ -1,13 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-// The shared app runtime is being ported incrementally; not every action and
-// helper has a UI surface yet.
-#![allow(dead_code)]
 
-//! GPUI front-end for Connected (alpha).
+//! Connected desktop application.
 //!
-//! Native desktop UI. Discovery, pairing, transfers,
-//! clipboard, remote files, media, telephony and settings run through the same
-//! application controller as the shipping app.
+//! Native desktop UI for Linux, macOS and Windows. Discovery, pairing,
+//! transfers, clipboard, remote files, media, telephony and settings run
+//! through the application controller.
 
 mod app;
 mod assets;
@@ -15,7 +12,6 @@ mod autostart;
 mod components;
 mod controller;
 mod fs_provider;
-mod icons_data;
 mod ipc;
 #[cfg(target_os = "macos")]
 mod macos_media;
@@ -56,6 +52,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 actions!(connected_menu, [Quit]);
 
+#[cfg(target_os = "macos")]
 fn quit_connected(_: &Quit, _: &mut gpui::App) {
     crate::ipc::quit_application();
 }
@@ -76,17 +73,17 @@ fn main() {
         windows_firewall::run_install_and_exit();
     }
 
-    // Keep the app's own lock/socket namespace.
+    // Single-instance lock/socket namespace.
     let instance_name = std::env::var("CONNECTED_DESKTOP_INSTANCE").unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
             let mut path =
                 dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("/tmp"));
-            path.push("connected-desktop-alpha");
+            path.push("connected-desktop");
             let _ = std::fs::create_dir_all(&path);
-            path.push("connected-desktop-alpha.lock");
+            path.push("connected-desktop.lock");
             path.to_string_lossy().into_owned()
         } else {
-            "connected-desktop-alpha".to_string()
+            "connected-desktop".to_string()
         }
     });
 
@@ -253,7 +250,7 @@ fn main() {
     });
 }
 
-/// Build the GPUI application and wire up the Dock reopen handler on macOS.
+/// Build the desktop application and wire up the Dock reopen handler on macOS.
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 fn build_application(icon: &Option<Arc<image::RgbaImage>>) -> gpui::Application {
     let app = application()
