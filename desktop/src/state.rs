@@ -872,6 +872,52 @@ pub(crate) fn open_macos_notification_settings() {
     }
 }
 
+/// AppUserModelID used for Windows toast notifications.
+///
+/// Packaged (Store/MSIX) builds must use the AUMID derived from the package
+/// identity. Passing another app's AUMID makes Windows accept the toast and
+/// then silently drop it in the shell. Unpackaged builds (such as `cargo run`)
+/// fall back to PowerShell's registered AUMID, as before.
+#[cfg(target_os = "windows")]
+#[allow(unsafe_code)]
+pub(crate) fn notification_app_id() -> &'static str {
+    use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentApplicationUserModelId;
+    use windows::core::PWSTR;
+
+    static APP_ID: OnceLock<String> = OnceLock::new();
+    APP_ID.get_or_init(|| {
+        let mut length = 0u32;
+        let status = unsafe { GetCurrentApplicationUserModelId(&mut length, None) };
+        if status == ERROR_INSUFFICIENT_BUFFER && length > 0 {
+            let mut buffer = vec![0u16; length as usize];
+            let status = unsafe {
+                GetCurrentApplicationUserModelId(&mut length, Some(PWSTR(buffer.as_mut_ptr())))
+            };
+            if status == ERROR_SUCCESS {
+                let length = (length as usize).min(buffer.len());
+                let end = buffer[..length]
+                    .iter()
+                    .position(|&unit| unit == 0)
+                    .unwrap_or(length);
+                if end > 0 {
+                    return String::from_utf16_lossy(&buffer[..end]);
+                }
+            }
+        }
+        tauri_winrt_notification::Toast::POWERSHELL_APP_ID.to_string()
+    })
+}
+
+/// Builds a system notification configured with the platform's app identity.
+pub(crate) fn system_notification() -> notify_rust::Notification {
+    #[allow(unused_mut)]
+    let mut notification = notify_rust::Notification::new();
+    #[cfg(target_os = "windows")]
+    notification.app_id(notification_app_id());
+    notification
+}
+
 /// Add a notification to the in-app toast stack.
 ///
 /// This is the fallback whenever a system notification cannot be delivered:
@@ -919,7 +965,7 @@ pub fn add_notification(title: &str, message: &str, icon: &'static str) {
                     return;
                 }
             }
-            if let Err(e) = notify_rust::Notification::new()
+            if let Err(e) = system_notification()
                 .summary(&summary)
                 .body(&body)
                 .urgency(notify_rust::Urgency::Critical)
@@ -991,7 +1037,7 @@ pub fn add_open_file_notification(
                     return;
                 }
             }
-            match notify_rust::Notification::new()
+            match system_notification()
                 .summary(&summary)
                 .body(&body)
                 .urgency(notify_rust::Urgency::Critical)
@@ -1024,7 +1070,7 @@ pub fn add_open_file_notification(
             std::thread::spawn(move || {
                 use tauri_winrt_notification::Toast;
 
-                let toast = Toast::new(Toast::POWERSHELL_APP_ID)
+                let toast = Toast::new(notification_app_id())
                     .title(&summary)
                     .text1(&body)
                     .add_button("Open", "open")
@@ -1071,7 +1117,7 @@ pub fn add_actionable_notification(title: &str, message: &str, icon: &'static st
                     return;
                 }
             }
-            match notify_rust::Notification::new()
+            match system_notification()
                 .summary(&summary)
                 .body(&body)
                 .urgency(notify_rust::Urgency::Critical)
@@ -1101,7 +1147,7 @@ pub fn add_actionable_notification(title: &str, message: &str, icon: &'static st
             let body = format!("{} {}", icon, message);
             let (fallback_title, fallback_message) = (title.to_string(), message.to_string());
             std::thread::spawn(move || {
-                if let Err(e) = notify_rust::Notification::new()
+                if let Err(e) = system_notification()
                     .summary(&summary)
                     .body(&body)
                     .urgency(notify_rust::Urgency::Critical)

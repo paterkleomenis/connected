@@ -222,7 +222,7 @@ fn notify(title: &str, body: &str) {
                     return;
                 }
             }
-            if let Err(error) = notify_rust::Notification::new()
+            if let Err(error) = crate::state::system_notification()
                 .summary(&title)
                 .body(&body)
                 .timeout(notify_rust::Timeout::Milliseconds(4000))

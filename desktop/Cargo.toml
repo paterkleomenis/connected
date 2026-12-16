@@ -104,6 +104,7 @@ windows = { version = "0.101", features = [
   "Win32_System_LibraryLoader",
   "Win32_System_Variant",
   "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
   "Win32_UI_WindowsAndMessaging",
 ] }
 tauri-winrt-notification = "0.8"
