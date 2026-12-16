@@ -152,6 +152,7 @@ pub struct App {
     last_devices_hash: u64,
     last_pairings_hash: u64,
     last_phone_refresh: std::time::Instant,
+    phone_refresh_started: Option<std::time::Instant>,
     _poll_task: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
@@ -256,6 +257,7 @@ impl App {
             last_devices_hash,
             last_pairings_hash,
             last_phone_refresh: std::time::Instant::now(),
+            phone_refresh_started: None,
             _poll_task: None,
             _subscriptions: subscriptions,
             _tasks: Vec::new(),
@@ -568,13 +570,42 @@ impl App {
         cx.notify();
     }
 
+    fn phone_sync_complete(&self) -> bool {
+        (!state::get_auto_sync_messages() || state::is_messages_synced())
+            && (!state::get_auto_sync_calls() || state::is_calls_synced())
+            && (!state::get_auto_sync_contacts() || state::is_contacts_synced())
+    }
+
     pub(crate) fn auto_sync_phone(&mut self, cx: &mut Context<'_, Self>) {
-        state::set_phone_data_device(self.selected_device.clone());
+        if state::set_phone_data_device(self.selected_device.clone()) {
+            self.phone_refresh_started = None;
+        }
 
         if let Some((ip, port)) = self.selected_endpoint() {
+            if let Some(started) = self.phone_refresh_started {
+                if self.phone_sync_complete() {
+                    self.phone_refresh_started = None;
+                    self.last_phone_refresh = std::time::Instant::now();
+                } else if started.elapsed() < PHONE_AUTO_SYNC_INTERVAL {
+                    cx.notify();
+                    return;
+                } else {
+                    // Timed out; retry the refresh.
+                    self.phone_refresh_started = None;
+                }
+            }
+
             let refresh = self.last_phone_refresh.elapsed() >= PHONE_AUTO_SYNC_INTERVAL;
+            let messages_enabled = state::get_auto_sync_messages();
+            let calls_enabled = state::get_auto_sync_calls();
+            let contacts_enabled = state::get_auto_sync_contacts();
             if refresh {
-                self.last_phone_refresh = std::time::Instant::now();
+                state::clear_phone_sync_flags(messages_enabled, calls_enabled, contacts_enabled);
+                if messages_enabled || calls_enabled || contacts_enabled {
+                    self.phone_refresh_started = Some(std::time::Instant::now());
+                } else {
+                    self.last_phone_refresh = std::time::Instant::now();
+                }
             }
             let active_tab = self.phone_tab;
             for (index, tab) in [
@@ -591,9 +622,7 @@ impl App {
                 }
                 match tab {
                     PhoneTab::Messages => {
-                        if state::get_auto_sync_messages()
-                            && (refresh || !state::is_messages_synced())
-                        {
+                        if messages_enabled && (refresh || !state::is_messages_synced()) {
                             state::send_action(AppAction::RequestConversationsSync {
                                 ip: ip.clone(),
                                 port,
@@ -601,7 +630,7 @@ impl App {
                         }
                     }
                     PhoneTab::Calls => {
-                        if state::get_auto_sync_calls() && (refresh || !state::is_calls_synced()) {
+                        if calls_enabled && (refresh || !state::is_calls_synced()) {
                             state::send_action(AppAction::RequestCallLog {
                                 ip: ip.clone(),
                                 port,
@@ -610,9 +639,7 @@ impl App {
                         }
                     }
                     PhoneTab::Contacts => {
-                        if state::get_auto_sync_contacts()
-                            && (refresh || !state::is_contacts_synced())
-                        {
+                        if contacts_enabled && (refresh || !state::is_contacts_synced()) {
                             state::send_action(AppAction::RequestContactsSync {
                                 ip: ip.clone(),
                                 port,

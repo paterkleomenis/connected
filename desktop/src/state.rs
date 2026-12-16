@@ -1263,7 +1263,7 @@ pub fn get_phone_sync_state() -> &'static Arc<Mutex<PhoneSyncState>> {
     PHONE_SYNC_DONE.get_or_init(|| Arc::new(Mutex::new(PhoneSyncState::default())))
 }
 
-pub fn set_phone_data_device(device_id: Option<String>) {
+pub fn set_phone_data_device(device_id: Option<String>) -> bool {
     let should_clear = {
         let mut id_guard = get_phone_data_device_id().lock_or_recover();
         if *id_guard != device_id {
@@ -1282,6 +1282,20 @@ pub fn set_phone_data_device(device_id: Option<String>) {
         *get_phone_conversations().lock_or_recover() = Vec::new();
         *get_phone_messages().lock_or_recover() = HashMap::new();
         *get_phone_call_log().lock_or_recover() = Vec::new();
+    }
+    should_clear
+}
+
+pub fn clear_phone_sync_flags(messages: bool, calls: bool, contacts: bool) {
+    let mut sync = get_phone_sync_state().lock_or_recover();
+    if messages {
+        sync.messages_synced = false;
+    }
+    if calls {
+        sync.calls_synced = false;
+    }
+    if contacts {
+        sync.contacts_synced = false;
     }
 }
 
