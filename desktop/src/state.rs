@@ -514,7 +514,7 @@ pub fn send_action(action: crate::controller::AppAction) {
         let _ = tx.send(action);
     }
 }
-static SELECTED_DEVICE: OnceLock<Arc<Mutex<Option<DeviceInfo>>>> = OnceLock::new();
+static SELECTED_DEVICE: OnceLock<Arc<Mutex<Option<String>>>> = OnceLock::new();
 static TRANSFER_STATUS: OnceLock<Arc<Mutex<TransferStatus>>> = OnceLock::new();
 /// Track the current active outgoing file transfer ID (for cancellation).
 static ACTIVE_OUTGOING_TRANSFER_ID: OnceLock<Arc<Mutex<Option<String>>>> = OnceLock::new();
@@ -657,10 +657,11 @@ fn pick_device_id_by_name(store: &HashMap<String, DeviceInfo>, name: &str) -> Op
 
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub fn get_selected_device() -> Option<DeviceInfo> {
-    SELECTED_DEVICE
+    let id = SELECTED_DEVICE
         .get_or_init(|| Arc::new(Mutex::new(None)))
         .lock_or_recover()
-        .clone()
+        .clone()?;
+    get_devices_store().lock_or_recover().get(&id).cloned()
 }
 
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
@@ -690,11 +691,11 @@ pub fn get_default_device() -> Option<DeviceInfo> {
     None
 }
 
-pub fn set_selected_device(device: Option<DeviceInfo>) {
+pub fn set_selected_device(device_id: Option<String>) {
     let mut guard = SELECTED_DEVICE
         .get_or_init(|| Arc::new(Mutex::new(None)))
         .lock_or_recover();
-    *guard = device;
+    *guard = device_id;
 }
 
 pub fn get_transfer_status() -> &'static Arc<Mutex<TransferStatus>> {

@@ -374,7 +374,7 @@ impl App {
             *state::get_current_remote_path().lock_or_recover() = "/".to_string();
         }
         self.selected_device = Some(id);
-        state::set_selected_device(self.selected_device_info().cloned());
+        state::set_selected_device(self.selected_device.clone());
         self.device_tab = View::Clipboard;
         self.view = View::Clipboard;
         self.phone_tab = if self
