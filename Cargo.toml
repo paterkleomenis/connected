@@ -83,7 +83,7 @@ once_cell = "1.21"
 parking_lot = "0.13"
 mime_guess = "2.0"
 time = ">=0.3.0, <0.3.56"
-postcard = { version = "1.1", features = ["use-std"] }
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
 
 # Update signature verification (minisign)
 minisign-verify = "0.3"
