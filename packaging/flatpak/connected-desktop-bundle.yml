@@ -37,16 +37,16 @@ modules:
       strip: false
       no-debuginfo: true
     build-commands:
-      - ./install.sh --prefix=/app --disable-ldconfig
+      - ./install.sh --prefix=/app --disable-ldconfig --components="rustc,cargo,rust-std-$(uname -m)-unknown-linux-gnu"
     sources:
       - type: archive
-        url: https://static.rust-lang.org/dist/rust-1.100.0-x86_64-unknown-linux-gnu.tar.xz
-        sha256: 98ee6bec240e1cfe944f17e7092412dc5ef6e008484bb668c6936d35a7d15acd
+        url: https://static.rust-lang.org/dist/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz
+        sha256: cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea
         strip-components: 1
         only-arches: [x86_64]
       - type: archive
-        url: https://static.rust-lang.org/dist/rust-1.100.0-aarch64-unknown-linux-gnu.tar.xz
-        sha256: a21f6a21818df07c1e2e7addb570af5444b3fa9dd61e3a207f4fb1c5a5e665c9
+        url: https://static.rust-lang.org/dist/rust-1.100.1-aarch64-unknown-linux-gnu.tar.xz
+        sha256: 480fe52727ce7372f0b2597c24e462bb3f25d1dc534a05c3e003cf7254e69153
         strip-components: 1
         only-arches: [aarch64]
 
@@ -54,6 +54,7 @@ modules:
     buildsystem: simple
     build-commands:
       - cargo build --release --offline --locked -p connected-desktop
+      - find /app -mindepth 1 -delete
       - install -Dm755 target/release/connected-desktop /app/bin/connected-desktop
       - install -Dm644 packaging/flatpak/io.github.paterkleomenis.Connected.desktop /app/share/applications/io.github.paterkleomenis.Connected.desktop
       - install -Dm644 packaging/flatpak/io.github.paterkleomenis.Connected.metainfo.xml /app/share/metainfo/io.github.paterkleomenis.Connected.metainfo.xml
