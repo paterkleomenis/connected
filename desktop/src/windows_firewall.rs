@@ -1,15 +1,17 @@
 //! Windows Firewall rules for mDNS discovery and QUIC transfers.
 //!
-//! Rules are created from an elevated child process launched through UAC, so
-//! the app itself never runs with administrator privileges.
+//! Rules are created from an elevated PowerShell process launched through UAC,
+//! so the app itself never runs with administrator privileges. We elevate
+//! Windows PowerShell rather than the packaged app executable because a
+//! `runas` launch does not inherit the app's package identity, and the
+//! `WindowsApps` ACLs only permit executing the packaged exe from a process
+//! that has package identity.
 
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ::windows_firewall::{Action, Direction, FirewallRule, Port, Protocol, get_rule};
-
-pub const INSTALL_ARG: &str = "--install-firewall-rules";
+use ::windows_firewall::{Action, Direction, Protocol, get_rule};
 
 /// Whether the UI should ask the user before triggering UAC.
 static PROMPT_PENDING: AtomicBool = AtomicBool::new(false);
@@ -95,54 +97,77 @@ fn rules_ok(exe_path: &str) -> bool {
     })
 }
 
-fn create_rules(exe_path: &str) -> bool {
-    let mut ok = true;
+fn powershell_literal(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Build the PowerShell script run elevated to install the firewall rules.
+fn install_script(exe_path: &str) -> String {
+    use std::fmt::Write as _;
+
+    let mut script = String::from("$ErrorActionPreference = 'Stop'\ntry {\n");
+    let _ = writeln!(script, "$program = {}", powershell_literal(exe_path));
+
     for def in &RULES {
-        let mut rule = FirewallRule::builder()
-            .name(def.name)
-            .action(Action::Allow)
-            .direction(def.direction)
-            .enabled(true)
-            .description(def.description)
-            .protocol(Protocol::Udp)
-            .application_name(exe_path)
-            .build();
+        let name = powershell_literal(def.name);
+        let description = powershell_literal(def.description);
+        let direction = match def.direction {
+            Direction::In => "Inbound",
+            Direction::Out => "Outbound",
+            Direction::Max => continue,
+        };
 
-        if let Some(ports) = def.local_ports {
-            rule.set_local_ports(Some(ports.into_iter().map(Port::from).collect()));
+        let _ = writeln!(
+            script,
+            "Get-NetFirewallRule -DisplayName {name} -ErrorAction SilentlyContinue | \
+             Remove-NetFirewallRule -ErrorAction Stop"
+        );
+        let _ = write!(
+            script,
+            "New-NetFirewallRule -DisplayName {name} -Direction {direction} \
+             -Action Allow -Enabled True -Profile Any -Protocol UDP -Program $program \
+             -Description {description}"
+        );
+        if let Some([port]) = def.local_ports {
+            let _ = write!(script, " -LocalPort {port}");
         }
-        if let Some(ports) = def.remote_ports {
-            rule.set_remote_ports(Some(ports.into_iter().map(Port::from).collect()));
+        if let Some([port]) = def.remote_ports {
+            let _ = write!(script, " -RemotePort {port}");
         }
-
-        if let Err(error) = rule.add_or_update() {
-            eprintln!(
-                "Failed to add/update firewall rule \"{}\": {}",
-                def.name, error
-            );
-            ok = false;
-        }
+        script.push_str(" | Out-Null\n");
     }
-    ok
+
+    script.push_str("exit 0\n} catch {\n    exit 1\n}\n");
+    script
+}
+
+fn elevated_powershell_args(script: &str) -> String {
+    let escaped = script.replace('"', "\\\"");
+    format!(
+        "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command \"{escaped}\""
+    )
 }
 
 fn request_elevation(exe_path: &std::path::Path) -> bool {
     let exe = exe_path.to_string_lossy();
-    let safe_exe = exe.replace('\'', "''");
-    let command = format!(
-        "Start-Process -FilePath '{}' -ArgumentList '{}' -Verb RunAs -Wait -WindowStyle Hidden",
-        safe_exe, INSTALL_ARG
-    );
+    let script = install_script(&exe);
+    let elevated_args = elevated_powershell_args(&script);
+
     const CREATE_NO_WINDOW: u32 = 0x08000000;
     let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string());
     let powershell = format!(
         "{}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
         system_root
     );
+    let command = format!(
+        "try {{ $p = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -PassThru -Wait -WindowStyle Hidden -ErrorAction Stop; exit $p.ExitCode }} catch {{ exit 1 }}",
+        powershell_literal(&powershell),
+        powershell_literal(&elevated_args)
+    );
 
-    Command::new(powershell)
+    Command::new(&powershell)
         .creation_flags(CREATE_NO_WINDOW)
-        .args(["-NoProfile", "-Command", &command])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &command])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -151,24 +176,6 @@ fn request_elevation(exe_path: &std::path::Path) -> bool {
             tracing::warn!("Failed to launch PowerShell for UAC elevation: {}", error);
             false
         })
-}
-
-pub fn run_install_and_exit() -> ! {
-    let exe_path = match std::env::current_exe() {
-        Ok(path) if !path.as_os_str().is_empty() => path,
-        _ => {
-            eprintln!(
-                "Cannot determine executable path; refusing to create unrestricted firewall rules"
-            );
-            std::process::exit(1);
-        }
-    };
-    let code = if create_rules(&exe_path.to_string_lossy()) {
-        0
-    } else {
-        1
-    };
-    std::process::exit(code);
 }
 
 /// Check the rules once at startup.
@@ -223,4 +230,39 @@ pub fn install_rules() {
             }
         })
         .ok();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn powershell_literal_escapes_single_quotes() {
+        assert_eq!(
+            powershell_literal(r"C:\it's\app.exe"),
+            r"'C:\it''s\app.exe'"
+        );
+    }
+
+    #[test]
+    fn install_script_creates_every_rule_for_the_program() {
+        let script = install_script(r"C:\Program Files\WindowsApps\App\connected-desktop.exe");
+        assert_eq!(script.matches("New-NetFirewallRule").count(), RULES.len());
+        assert!(
+            script.contains(r"$program = 'C:\Program Files\WindowsApps\App\connected-desktop.exe'")
+        );
+        assert!(script.contains("-Program $program"));
+        assert!(script.contains("-Direction Inbound"));
+        assert!(script.contains("-Direction Outbound"));
+        assert!(script.contains("-LocalPort 5353"));
+        assert!(script.contains("-RemotePort 5353"));
+    }
+
+    #[test]
+    fn elevated_args_pass_the_script_as_plain_quoted_command() {
+        let script = "Write-Output \"hello\"; exit 0";
+        let args = elevated_powershell_args(script);
+        assert!(args.contains("-Command \""));
+        assert!(args.contains("Write-Output \\\"hello\\\"; exit 0"));
+    }
 }

@@ -68,11 +68,6 @@ fn set_menus(cx: &mut gpui::App) {
 }
 
 fn main() {
-    #[cfg(target_os = "windows")]
-    if std::env::args().any(|argument| argument == windows_firewall::INSTALL_ARG) {
-        windows_firewall::run_install_and_exit();
-    }
-
     // Single-instance lock/socket namespace.
     let instance_name = std::env::var("CONNECTED_DESKTOP_INSTANCE").unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
