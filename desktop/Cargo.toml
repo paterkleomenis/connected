@@ -18,6 +18,11 @@ gpui_platform = { version = "=0.3.0", features = [
   "x11",
 ] }
 connected-core = { path = "../core" }
+# connected-ffi's UniFFI dependency graph enables indexmap's default (`std`)
+# feature. Requesting it here too keeps feature resolution identical whether
+# Cargo builds all default workspace members or just `-p connected-desktop`,
+# so switching between the two doesn't invalidate shared artifacts.
+indexmap = "2"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -105,6 +110,10 @@ tauri-winrt-notification = "0.8"
 
 [build-dependencies]
 winres = "0.1"
+# connected-ffi's UniFFI proc-macro graph enables serde/derive in the host
+# build graph (shared with winres' serde dependency). Enabling it here too keeps
+# feature resolution identical between workspace and `-p connected-desktop`.
+serde = { workspace = true }
 
 [lints]
 workspace = true

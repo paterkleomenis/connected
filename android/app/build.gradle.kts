@@ -330,6 +330,7 @@ tasks.register<Exec>("generateBindings") {
     workingDir = file("${project.rootDir}/..")
     commandLine(cargoExecutable, "run",
         "-p", "connected-ffi",
+        "--features", "uniffi-bindgen",
         "--bin", "uniffi-bindgen",
         "--",
         "generate",
@@ -381,6 +382,7 @@ tasks.register<Exec>("generateBindingsRelease") {
     workingDir = file("${project.rootDir}/..")
     commandLine(cargoExecutable, "run",
         "-p", "connected-ffi",
+        "--features", "uniffi-bindgen",
         "--bin", "uniffi-bindgen",
         "--",
         "generate",

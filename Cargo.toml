@@ -77,9 +77,6 @@ thiserror = "2.0"
 # Logging
 tracing = "0.1"
 
-# UniFFI for cross-platform bindings
-uniffi = { version = "0.33", features = ["cli"] }
-
 # Misc
 uuid = { version = "1.20", features = ["v4", "v5", "serde"] }
 once_cell = "1.21"

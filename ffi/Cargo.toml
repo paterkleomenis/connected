@@ -12,10 +12,19 @@ name = "connected_ffi"
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/uniffi_bindgen.rs"
+required-features = ["uniffi-bindgen"]
+
+[features]
+# Opt-in bindgen CLI. Keeping uniffi/cli out of default features prevents it
+# from unifying codegen-only dependencies (cargo_metadata, uniffi_bindgen, etc.)
+# into shared deps of other workspace members.
+uniffi-bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 [dependencies]
 connected-core = { path = "../core" }
-uniffi = { workspace = true, features = ["cli"] }
+uniffi = { version = "0.33", default-features = false, features = [
+  "macro-scaffolding",
+] }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 parking_lot = { workspace = true }

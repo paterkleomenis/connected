@@ -1211,6 +1211,7 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
+ "indexmap",
  "ksni",
  "libc",
  "libloading 0.9.1",
