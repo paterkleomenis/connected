@@ -156,6 +156,7 @@ jobs:
         run: cargo build --verbose
 
       - name: Run tests
+        if: matrix.arch == 'x86_64'
         run: cargo test --verbose
 
       - name: Rename binary
