@@ -273,12 +273,45 @@ jobs:
       - name: Regenerate cargo-sources.json
         run: bash scripts/regenerate-flatpak-cargo-sources.sh
 
+      - name: Resolve Rust extension version
+        id: rust-version
+        shell: bash
+        run: |
+          version="$(curl -fsSL https://flathub.org/api/v2/appstream/org.freedesktop.Sdk.Extension.rust-stable |
+            python -c 'import json, sys; print(json.load(sys.stdin)["releases"][0]["version"])' 2>/dev/null || true)"
+          echo "version=${version:-unknown}" | tee -a "${GITHUB_OUTPUT}"
+
+      - name: Restore Rust cache
+        id: rust-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: /tmp/flatpak-cargo-target
+          key: v0-rust-flatpak-build-${{ matrix.arch }}-${{ steps.rust-version.outputs.version }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', '*/Cargo.toml') }}
+          restore-keys: |
+            v0-rust-flatpak-build-${{ matrix.arch }}-${{ steps.rust-version.outputs.version }}-
+
       - name: Build Flatpak
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: io.github.paterkleomenis.Connected.flatpak
           manifest-path: packaging/flatpak/connected-desktop-bundle.yml
           arch: ${{ matrix.arch }}
+          cache: false
+
+      - name: Prune superseded Rust cache
+        shell: bash
+        continue-on-error: true
+        if: success() && github.ref == 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+        run: bash scripts/prune-superseded-caches.sh "v0-rust-flatpak-build-${{ matrix.arch }}-"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Save Rust cache
+        if: success() && github.ref == 'refs/heads/main' && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: /tmp/flatpak-cargo-target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
   # -------------------------------------------------------------------------
   # Job 6: Windows Build
