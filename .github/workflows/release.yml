@@ -37,6 +37,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: "linux-build-${{ matrix.arch }}"
+          save-if: false
 
       - name: Install Linux dependencies
         run: |
@@ -82,6 +83,7 @@ jobs:
           bundle: io.github.paterkleomenis.Connected.flatpak
           manifest-path: packaging/flatpak/connected-desktop-bundle.yml
           arch: ${{ matrix.arch }}
+          save-cache: false
 
   # -------------------------------------------------------------------------
   # Job 3: Build AppImage
@@ -113,6 +115,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: "appimage-build-${{ matrix.arch }}"
+          save-if: false
 
       - name: Install Linux dependencies
         run: |
@@ -206,6 +209,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: "windows-build-${{ matrix.target }}"
+          save-if: false
 
       - name: Build Release
         shell: pwsh
@@ -290,6 +294,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: "macos-build"
+          save-if: false
 
       - name: Build macOS App and DMG
         run: |
@@ -337,6 +342,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: "android-build"
+          save-if: false
 
       - name: Install cargo-ndk
         run: cargo install cargo-ndk
@@ -421,6 +427,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: "ios-build"
+          save-if: false
 
       - name: Install XcodeGen
         run: brew install xcodegen
