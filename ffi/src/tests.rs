@@ -29,7 +29,7 @@ fn test_device_type_string_contract() {
     // Aliases used by mobile TXT records / share intents:
     assert_eq!(DeviceType::from_str("iphone"), Ok(DeviceType::IOS));
 
-    // Unknown / empty strings must degrade gracefully, never panic — the FFI
+    // Unknown / empty strings must degrade gracefully, never panic - the FFI
     // layer passes peer-supplied TXT-record values straight into this.
     assert_eq!(DeviceType::from_str("toaster"), Err(()));
     assert_eq!(DeviceType::from_str(""), Err(()));
@@ -54,14 +54,14 @@ fn test_device_type_string_contract() {
 
 /// Contract test for FFI error lifting BEFORE initialize(): exported
 /// functions that need the client singleton must return a structured
-/// InitializationError (which UniFFI converts into a binding exception) —
+/// InitializationError (which UniFFI converts into a binding exception) -
 /// NOT panic, hang, or return garbage data. This is the first thing a
 /// mobile integration hits when startup ordering regresses.
 #[test]
 fn test_ffi_calls_before_initialize_return_structured_error() {
     // NOTE: these run against an uninitialized process state; they must not
     // panic and must surface the initialization error.
-    let devices = connected_ffi::get_discovered_devices();
+    let devices = crate::get_discovered_devices();
     assert!(
         devices.is_err(),
         "get_discovered_devices before initialize() must error, not crash"
@@ -69,7 +69,7 @@ fn test_ffi_calls_before_initialize_return_structured_error() {
 
     // Boolean-style exports degrade to a safe default instead of erroring.
     assert!(
-        !connected_ffi::is_device_trusted("any-device".to_string()),
+        !crate::is_device_trusted("any-device".to_string()),
         "nothing can be trusted before initialization"
     );
 }

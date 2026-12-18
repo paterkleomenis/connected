@@ -2758,3 +2758,6 @@ pub fn check_for_updates(
 }
 
 uniffi::setup_scaffolding!();
+
+#[cfg(test)]
+mod tests;
