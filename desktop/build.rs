@@ -15,6 +15,15 @@ fn main() {
     println!("cargo::rerun-if-changed={}", icon_path.display());
 
     let mut res = winres::WindowsResource::new();
+    res.set("ProductName", "Connected")
+        .set(
+            "FileDescription",
+            "High-speed, offline, cross-platform ecosystem that bridges the gap between your devices",
+        )
+        .set("CompanyName", "Connected Team")
+        .set("LegalCopyright", "Copyright (c) Connected Team")
+        .set("OriginalFilename", "connected-desktop.exe")
+        .set("InternalName", "connected-desktop");
     if !icon_path.exists() {
         println!(
             "cargo::warning=Icon not found at {}, continuing without icon",
