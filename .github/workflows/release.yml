@@ -763,7 +763,7 @@ jobs:
           path: .
 
       - name: Setup MSStore CLI
-        uses: microsoft/setup-msstore-cli@v1
+        uses: microsoft/microsoft-store-apppublisher@v1.4
 
       - name: Configure MSStore CLI
         shell: pwsh
