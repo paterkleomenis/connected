@@ -1197,6 +1197,7 @@ dependencies = [
  "dbus",
  "dirs 7.0.0",
  "enigo",
+ "fastrand",
  "fs2",
  "futures-util",
  "gpui",

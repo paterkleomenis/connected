@@ -2,6 +2,8 @@ fn main() {
     // Silence Cargo's unused-dependency lint; see desktop/Cargo.toml.
     #[cfg(target_os = "macos")]
     let _alignment_cell = once_cell::sync::OnceCell::<()>::new();
+    #[cfg(target_os = "linux")]
+    let _alignment_rng = fastrand::Rng::new();
 
     let Ok(target_os) = std::env::var("CARGO_CFG_TARGET_OS") else {
         return;

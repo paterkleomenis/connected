@@ -111,10 +111,21 @@ tauri-winrt-notification = "0.8"
 
 [build-dependencies]
 winres = "0.1"
+
 # connected-ffi's UniFFI proc-macro graph enables serde/derive in the host
 # build graph (shared with winres' serde dependency). Enabling it here too keeps
 # feature resolution identical between workspace and `-p connected-desktop`.
 serde = { workspace = true }
+
+# On Linux, gpui_platform_linux's proc-macro graph uses phf_generator, which
+# depends on fastrand with `default-features = false`. connected-ffi's UniFFI
+# host graph (uniffi_pipeline -> tempfile) enables fastrand's default (`std`)
+# features. Requesting them here too keeps feature resolution identical between
+# workspace and `-p connected-desktop` builds, so switching between the two
+# doesn't invalidate phf_generator/phf_macros/phf/accesskit_unix/gpui_platform*
+# and connected-desktop.
+[target.'cfg(target_os = "linux")'.build-dependencies]
+fastrand = "2"
 
 # On macOS, gpui_platform_apple's build script uses cbindgen, whose host
 # dependency graph shares once_cell/tempfile with connected-ffi's UniFFI
