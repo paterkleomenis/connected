@@ -7,6 +7,20 @@ use tracing::warn;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
+/// Linux desktop application ID.
+///
+/// The Flatpak package installs `io.github.paterkleomenis.Connected.desktop`,
+/// while non-Flatpak Linux packages install `connected-desktop.desktop`. The
+/// value is also used as the MPRIS identity.
+#[cfg(target_os = "linux")]
+pub fn app_id() -> &'static str {
+    if connected_core::update::is_installed_via_flatpak() {
+        "io.github.paterkleomenis.Connected"
+    } else {
+        "connected-desktop"
+    }
+}
+
 /// Name of the store that manages updates for this build, if any.
 ///
 /// Windows builds are updated through the Microsoft Store. Flathub builds are

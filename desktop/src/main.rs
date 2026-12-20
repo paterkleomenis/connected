@@ -296,7 +296,8 @@ fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>, sh
             appears_transparent: cfg!(any(target_os = "windows", target_os = "macos")),
             traffic_light_position: None,
         }),
-        app_id: Some("io.github.paterkleomenis.Connected".to_string()),
+        #[cfg(target_os = "linux")]
+        app_id: Some(utils::app_id().to_string()),
         show,
         icon: icon.clone(),
         ..Default::default()
