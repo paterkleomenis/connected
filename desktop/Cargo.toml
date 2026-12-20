@@ -116,5 +116,15 @@ winres = "0.1"
 # feature resolution identical between workspace and `-p connected-desktop`.
 serde = { workspace = true }
 
+# On macOS, gpui_platform_apple's build script uses cbindgen, whose host
+# dependency graph shares once_cell/tempfile with connected-ffi's UniFFI
+# host graph (uniffi_pipeline/uniffi_core enable once_cell's default
+# features). Without this, the host once_cell unit hashes differently
+# between workspace builds and `-p connected-desktop` builds, forcing
+# cbindgen, gpui_platform_apple, gpui_platform_macos, gpui_platform and
+# connected-desktop to recompile when switching between the two.
+[target.'cfg(target_os = "macos")'.build-dependencies]
+once_cell = { workspace = true }
+
 [lints]
 workspace = true
