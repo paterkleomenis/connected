@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Bounds, Context, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
+    AnyElement, Bounds, Context, Div, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Window, canvas, div, prelude::*, px,
 };
 
@@ -72,12 +72,14 @@ impl App {
             })
             .collect();
 
+        let has_update = update.as_ref().map(|info| info.has_update).unwrap_or(false);
         let mut update_items: Vec<AnyElement> = vec![setting_item(
             theme,
             info_row(
                 theme,
                 "Current Version",
-                value_text(theme, concat!("v", env!("CARGO_PKG_VERSION"))),
+                value_text(theme, env!("CARGO_PKG_VERSION"))
+                    .when(has_update, |el| el.text_color(theme.text_tertiary)),
             )
             .into_any_element(),
             None,
@@ -88,12 +90,13 @@ impl App {
                 info_row(
                     theme,
                     "Latest Version",
-                    version_text(theme, &info.latest_version),
+                    value_text(theme, &info.latest_version)
+                        .when(!has_update, |el| el.text_color(theme.text_tertiary)),
                 )
                 .into_any_element(),
                 None,
             ));
-            if info.has_update {
+            if has_update {
                 update_items.push(setting_item(
                     theme,
                     info_row(
@@ -110,7 +113,6 @@ impl App {
                 ));
             }
         }
-        let has_update = update.as_ref().map(|info| info.has_update).unwrap_or(false);
         update_items.push(
             div()
                 .flex()
@@ -934,18 +936,11 @@ fn hint(theme: &Theme, text: &'static str) -> AnyElement {
         .into_any_element()
 }
 
-fn value_text(theme: &Theme, value: &str) -> impl IntoElement {
+fn value_text(theme: &Theme, value: &str) -> Div {
     div()
         .text_size(px(theme.text_md))
         .text_color(theme.text_primary)
         .truncate()
-        .child(value.to_string())
-}
-
-fn version_text(theme: &Theme, value: &str) -> impl IntoElement {
-    div()
-        .text_size(px(theme.text_xs))
-        .text_color(theme.text_tertiary)
         .child(value.to_string())
 }
 
