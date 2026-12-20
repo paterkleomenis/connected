@@ -123,6 +123,10 @@ pub struct AppSettings {
     pub show_tray_icon: bool,
     pub autostart_enabled: bool,
     pub pairing_mode_enabled: bool,
+    /// The user dismissed the Windows Firewall setup prompt with "Not now".
+    /// Remembered so we don't nag on every launch; setup stays available in
+    /// Settings instead.
+    pub firewall_prompt_dismissed: bool,
     pub theme_mode: ThemeModeSetting,
     /// Native window blur (GNOME 51+ Wayland). Harmless elsewhere.
     pub blur_enabled: bool,
@@ -151,6 +155,7 @@ impl Default for AppSettings {
             // Discoverability is opt-out but must PERSIST: silently re-enabling
             // it on every launch defeated the user's security choice.
             pairing_mode_enabled: true,
+            firewall_prompt_dismissed: false,
             theme_mode: ThemeModeSetting::System,
             blur_enabled: true,
             // Readable frosted glass that still shows the blurred backdrop.
@@ -1346,6 +1351,18 @@ pub fn get_pairing_mode_enabled_setting() -> bool {
 
 pub fn set_pairing_mode_enabled_setting(enabled: bool) {
     update_setting(|s| s.pairing_mode_enabled = enabled);
+}
+
+#[cfg(target_os = "windows")]
+pub fn get_firewall_prompt_dismissed_setting() -> bool {
+    get_app_settings()
+        .lock_or_recover()
+        .firewall_prompt_dismissed
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_firewall_prompt_dismissed_setting(dismissed: bool) {
+    update_setting(|s| s.firewall_prompt_dismissed = dismissed);
 }
 
 pub fn get_remote_commands_enabled_setting() -> bool {

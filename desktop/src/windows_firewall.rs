@@ -9,19 +9,42 @@
 
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use ::windows_firewall::{Action, Direction, Protocol, get_rule};
 
 /// Whether the UI should ask the user before triggering UAC.
 static PROMPT_PENDING: AtomicBool = AtomicBool::new(false);
+/// Whether an elevated install thread is currently running.
+static INSTALL_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+
+const SETUP_UNKNOWN: u8 = 0;
+const SETUP_NEEDED: u8 = 1;
+const SETUP_DONE: u8 = 2;
+
+/// Result of the startup firewall rule check.
+static SETUP_STATE: AtomicU8 = AtomicU8::new(SETUP_UNKNOWN);
 
 pub fn prompt_pending() -> bool {
     PROMPT_PENDING.load(Ordering::Relaxed)
 }
 
+/// Whether the firewall rules are missing and should be offered in Settings.
+pub fn setup_needed() -> bool {
+    SETUP_STATE.load(Ordering::Relaxed) == SETUP_NEEDED
+}
+
+pub fn install_in_progress() -> bool {
+    INSTALL_IN_PROGRESS.load(Ordering::Relaxed)
+}
+
 fn set_prompt_pending(pending: bool) {
     PROMPT_PENDING.store(pending, Ordering::Relaxed);
+    crate::state::notify_ui_state_changed();
+}
+
+fn set_setup_state(state: u8) {
+    SETUP_STATE.store(state, Ordering::Relaxed);
     crate::state::notify_ui_state_changed();
 }
 
@@ -33,13 +56,6 @@ fn report_warning(exe_path: &str) {
     );
     tracing::warn!("{message}");
     crate::state::add_notification("Firewall Setup", &message, "");
-}
-
-fn report_current_warning() {
-    let exe = std::env::current_exe()
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| "Connected".to_string());
-    report_warning(&exe);
 }
 
 struct RuleDef {
@@ -192,32 +208,41 @@ pub fn ensure_rules() {
     if rules_ok(&exe) {
         tracing::debug!("Firewall rules already configured correctly");
         set_prompt_pending(false);
+        set_setup_state(SETUP_DONE);
         return;
     }
 
     tracing::info!("Firewall rules are missing or incorrect — waiting for user approval");
-    set_prompt_pending(true);
+    let dismissed = crate::state::get_firewall_prompt_dismissed_setting();
+    set_prompt_pending(!dismissed);
+    set_setup_state(SETUP_NEEDED);
 }
 
 pub fn decline_rules() {
-    report_current_warning();
+    crate::state::set_firewall_prompt_dismissed_setting(true);
+    crate::state::add_notification(
+        "Firewall Setup",
+        "You can set up the Windows Firewall rules anytime in Settings.",
+        "",
+    );
     set_prompt_pending(false);
 }
 
 /// Run the elevated install after user approval.
 pub fn install_rules() {
-    if !prompt_pending() {
+    if INSTALL_IN_PROGRESS.swap(true, Ordering::AcqRel) {
         return;
     }
     set_prompt_pending(false);
 
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("firewall-install".into())
         .spawn(|| {
             let exe_path = match std::env::current_exe() {
                 Ok(path) => path,
                 Err(error) => {
                     tracing::warn!("Cannot determine exe path for firewall rules: {}", error);
+                    INSTALL_IN_PROGRESS.store(false, Ordering::Release);
                     return;
                 }
             };
@@ -225,11 +250,17 @@ pub fn install_rules() {
 
             if request_elevation(&exe_path) && rules_ok(&exe) {
                 tracing::info!("Firewall rules installed successfully");
+                crate::state::set_firewall_prompt_dismissed_setting(false);
+                set_setup_state(SETUP_DONE);
             } else {
                 report_warning(&exe);
             }
-        })
-        .ok();
+            INSTALL_IN_PROGRESS.store(false, Ordering::Release);
+        });
+    if let Err(error) = spawned {
+        tracing::warn!("Failed to spawn firewall install thread: {}", error);
+        INSTALL_IN_PROGRESS.store(false, Ordering::Release);
+    }
 }
 
 #[cfg(test)]

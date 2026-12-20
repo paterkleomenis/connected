@@ -222,6 +222,67 @@ impl App {
             }
         }
 
+        let cards = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(px(600.0))
+            .gap(px(20.0))
+            .child(info_card(theme, IconName::Refresh, "Updates", update_items));
+
+        #[cfg(target_os = "windows")]
+        let cards = cards.when_some(
+            crate::windows_firewall::setup_needed().then(|| {
+                let installing = crate::windows_firewall::install_in_progress();
+                info_card(
+                    theme,
+                    IconName::Warning,
+                    "Windows Firewall",
+                    vec![
+                        div()
+                            .text_size(px(theme.text_sm))
+                            .text_color(theme.text_secondary)
+                            .child(
+                                "Other devices may not be able to find or connect to this PC \
+                                 until its Windows Firewall rules are set up.",
+                            )
+                            .into_any_element(),
+                        div()
+                            .text_size(px(theme.text_sm))
+                            .text_color(theme.text_tertiary)
+                            .child(
+                                "Windows will ask for administrator permission (UAC); \
+                                 Connected itself keeps running without administrator rights.",
+                            )
+                            .into_any_element(),
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(
+                                button(
+                                    theme,
+                                    "firewall-setup",
+                                    if installing {
+                                        "Setting up..."
+                                    } else {
+                                        "Complete Setup"
+                                    },
+                                    ButtonVariant::Primary,
+                                )
+                                .on_click(cx.listener(
+                                    |_, _, _, cx| {
+                                        crate::windows_firewall::install_rules();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .into_any_element(),
+                    ],
+                )
+            }),
+            |d, card| d.child(card),
+        );
+
         div()
             .id("settings-scroll")
             .flex()
@@ -230,13 +291,7 @@ impl App {
             .overflow_y_scroll()
             .p(px(32.0))
             .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .w_full()
-                    .max_w(px(600.0))
-                    .gap(px(20.0))
-                    .child(info_card(theme, IconName::Refresh, "Updates", update_items))
+                cards
                     .child(info_card(
                         theme,
                         IconName::Desktop,
