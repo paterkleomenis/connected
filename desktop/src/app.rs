@@ -724,7 +724,9 @@ impl App {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let titlebar = self.render_titlebar(theme, window).into_any_element();
+        let titlebar = (!cfg!(target_os = "macos")
+            || (!window.is_fullscreen() && !window.is_simple_fullscreen()))
+        .then(|| self.render_titlebar(theme, window).into_any_element());
         let body = match self.view {
             View::Devices => self.render_devices(theme, window, cx).into_any_element(),
             View::Transfers => self.render_transfers(theme, cx).into_any_element(),
@@ -784,16 +786,18 @@ impl App {
             .size_full()
             .bg(theme.app_bg)
             .font_family(theme::ui_font())
-            .text_color(theme.text_primary)
-            .child(titlebar)
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(sidebar)
-                    .child(content),
-            );
+            .text_color(theme.text_primary);
+        if let Some(titlebar) = titlebar {
+            frame = frame.child(titlebar);
+        }
+        frame = frame.child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .child(sidebar)
+                .child(content),
+        );
 
         if self.dialog == Dialog::None {
             frame = frame.child(notification_element);
