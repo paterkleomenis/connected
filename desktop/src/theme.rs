@@ -365,7 +365,7 @@ pub fn ui_font() -> &'static str {
 /// Monospace family for IPs, paths and sizes.
 pub fn mono_font() -> &'static str {
     if cfg!(target_os = "macos") {
-        "SF Mono"
+        "Menlo"
     } else if cfg!(target_os = "windows") {
         "Consolas"
     } else {
