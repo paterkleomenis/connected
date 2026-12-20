@@ -1153,7 +1153,7 @@ dependencies = [
 
 [[package]]
 name = "connected-core"
-version = "3.6.0"
+version = "3.6.1"
 dependencies = [
  "base64",
  "blake3",
@@ -1186,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "connected-desktop"
-version = "3.6.0"
+version = "3.6.1"
 dependencies = [
  "arboard",
  "ashpd 0.14.3",
@@ -1239,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "connected-ffi"
-version = "3.6.0"
+version = "3.6.1"
 dependencies = [
  "android_logger",
  "connected-core",

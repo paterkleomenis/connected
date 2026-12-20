@@ -474,7 +474,7 @@ jobs:
   # -------------------------------------------------------------------------
   create-release:
     name: Create GitHub Release
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs:
       [
         build-linux,
@@ -567,7 +567,6 @@ jobs:
   # thing that makes the release public.
   sign-checksums:
     name: Sign Checksums & Publish Release
-    if: startsWith(github.ref, 'refs/tags/')
     needs: [create-release]
     runs-on: ubuntu-22.04
     steps:
@@ -683,7 +682,6 @@ jobs:
     name: Update COPR
     needs: [sign-checksums]
     runs-on: ubuntu-22.04
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@v7
         with:
@@ -717,7 +715,6 @@ jobs:
     name: Publish to Google Play
     needs: [create-release]
     runs-on: ubuntu-22.04
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@v7
 
@@ -744,7 +741,6 @@ jobs:
     name: Publish to Microsoft Store
     needs: [create-release]
     runs-on: windows-latest
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     steps:
       - uses: actions/checkout@v7
 
