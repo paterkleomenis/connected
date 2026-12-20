@@ -3,8 +3,11 @@
 # Usage: just <recipe>
 
 # Cross-platform shell configuration
+[unix]
 set shell := ["bash", "-cu"]
-set windows-shell := ["cmd.exe", "/c"]
+
+[windows]
+set shell := ["cmd.exe", "/c"]
 
 set dotenv-load := true
 
@@ -193,11 +196,11 @@ bench:
 
 # Desktop-specific commands
 [doc("Run desktop application (debug)")]
-run-desktop:
+run:
     cargo run -p connected-desktop
 
 [doc("Run desktop application (release)")]
-run-desktop-release:
+run-release:
     cargo run -p connected-desktop --release
 
 [doc("Type-check the desktop application")]

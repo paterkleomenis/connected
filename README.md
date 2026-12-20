@@ -100,7 +100,7 @@ sudo pacman -S python-pre-commit
 # Format all code
 just fmt
 
-# Run linters (rustfmt, clippy, typos)
+# Run linters (rustfmt, typos, TOML formatting)
 just lint
 
 # Run tests
@@ -110,7 +110,7 @@ just test
 just ci
 
 # Run desktop application
-just run-desktop
+just run
 ```
 
 ### Android

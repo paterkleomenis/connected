@@ -63,7 +63,7 @@ just audit
 just ci
 
 # Run the desktop app
-just run-desktop
+just run
 ```
 
 For platform-specific work, use the matching `just` recipes when available.
