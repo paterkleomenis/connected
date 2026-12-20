@@ -1030,7 +1030,7 @@ impl KeyStore {
                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
                 )
             }
-            .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))
+            .map_err(std::io::Error::from)
         }
 
         #[cfg(not(windows))]
@@ -1308,4 +1308,41 @@ fn deterministic_device_id(cert_der: &[u8]) -> String {
     // Use the UUID DNS namespace as a convenient, well-known namespace UUID.
     let namespace = uuid::Uuid::NAMESPACE_DNS;
     uuid::Uuid::new_v5(&namespace, cert_der).to_string()
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    #[test]
+    fn replace_file_reports_retryable_win32_error_when_destination_is_locked() {
+        let dir = std::env::temp_dir().join(format!(
+            "connected-security-replace-file-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("identity.json.tmp");
+        let to = dir.join("identity.json");
+        std::fs::write(&from, "new").unwrap();
+        std::fs::write(&to, "old").unwrap();
+
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&to)
+            .unwrap();
+        let err = KeyStore::replace_file(&from, &to).expect_err("locked destination should fail");
+        assert!(
+            is_transient_io_error(&err),
+            "expected retryable Win32 error, got {:?}",
+            err
+        );
+        drop(lock);
+
+        KeyStore::replace_file(&from, &to).expect("unlocked destination should be replaced");
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

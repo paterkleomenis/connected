@@ -230,7 +230,7 @@ fn replace_file(tmp_path: &std::path::Path, path: &std::path::Path) -> std::io::
                 MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
             )
         }
-        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0))
+        .map_err(std::io::Error::from)
     }
 
     #[cfg(not(windows))]
@@ -1545,6 +1545,40 @@ mod tests {
         let init_tray = get_show_tray_icon_setting();
         set_show_tray_icon_setting(!init_tray);
         assert_eq!(get_show_tray_icon_setting(), !init_tray);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn replace_file_reports_retryable_win32_error_when_destination_is_locked() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let dir = std::env::temp_dir().join(format!(
+            "connected-replace-file-test-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join("settings.json.tmp");
+        let target = dir.join("settings.json");
+        fs::write(&tmp, "new").unwrap();
+        fs::write(&target, "old").unwrap();
+
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&target)
+            .unwrap();
+        let err = replace_file(&tmp, &target).expect_err("locked destination should fail");
+        assert!(
+            is_transient_io_error(&err),
+            "expected retryable Win32 error, got {:?}",
+            err
+        );
+        drop(lock);
+
+        replace_file(&tmp, &target).expect("unlocked destination should be replaced");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
