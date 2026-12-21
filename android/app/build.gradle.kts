@@ -55,7 +55,7 @@ kotlin {
 configure<ApplicationExtension> {
     namespace = "com.connected.app.sync"
     compileSdk = 37
-    compileSdkMinor = 1
+    compileSdkMinor = 2
     ndkVersion = latestNdkVersion
 
     defaultConfig {

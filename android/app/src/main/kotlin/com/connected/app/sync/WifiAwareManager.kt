@@ -705,7 +705,9 @@ class ConnectedWifiAwareManager(private val context: Context) {
                 // Error before/after injection: release OUR handle so failed
                 // binds don't leak descriptors. (Idempotent — close() twice is
                 // a no-op, covering the post-close inject-failure path.)
-                runCatching { socket.close() }
+                runCatching { socket.close() }.onFailure {
+                    Log.w(TAG, "Failed to close aware socket during error cleanup", it)
+                }
                 throw e
             }
         } catch (e: Exception) {
@@ -722,7 +724,9 @@ class ConnectedWifiAwareManager(private val context: Context) {
     private fun unregisterAwareNetworks() {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         networkCallbacks.values.forEach { callback ->
-            runCatching { cm.unregisterNetworkCallback(callback) }
+            runCatching { cm.unregisterNetworkCallback(callback) }.onFailure {
+                Log.w(TAG, "Failed to unregister aware network callback", it)
+            }
         }
         networkCallbacks.clear()
         networkRequestStartedAt.clear()
