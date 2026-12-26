@@ -5129,6 +5129,28 @@ impl ConnectedClient {
     }
 }
 
+/// IPv4 source address the OS uses for off-link traffic.
+///
+/// Connecting a UDP socket asks the routing table which local address would be used.
+/// This is the most reliable way to distinguish the real LAN adapter from a virtual one.
+fn default_route_ipv4() -> Option<IpAddr> {
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    socket.connect("8.8.8.8:80").ok()?;
+    match socket.local_addr().ok()?.ip() {
+        IpAddr::V4(ip) if !ip.is_unspecified() && !ip.is_loopback() => Some(IpAddr::V4(ip)),
+        _ => None,
+    }
+}
+
+/// Name of the interface that owns `ip`, if it is still present.
+pub(crate) fn local_interface_name(ip: IpAddr) -> Option<String> {
+    if_addrs::get_if_addrs()
+        .ok()?
+        .into_iter()
+        .find(|iface| iface.ip() == ip)
+        .map(|iface| iface.name)
+}
+
 pub fn get_local_ip() -> Option<IpAddr> {
     let ifaces = if_addrs::get_if_addrs().ok()?;
 
@@ -5141,12 +5163,23 @@ pub fn get_local_ip() -> Option<IpAddr> {
         "docker",
         "tap",
         "tun",
+        "utun",
+        "ppp",
         "br-",
+        "veth",
+        "virbr",
         "wg",
+        "ipsec",
+        "vpn",
         "nordlynx",
         "proton",
         "mullvad",
         "wireguard",
+        "tailscale",
+        "zerotier",
+        "openvpn",
+        "hamachi",
+        "radmin",
         "rmnet",
         "r_rmnet",
         "rev_rmnet",
@@ -5170,6 +5203,13 @@ pub fn get_local_ip() -> Option<IpAddr> {
                     .any(|excluded| name.contains(excluded))
         })
         .collect();
+
+    // Prefer the interface the OS actually routes through.
+    if let Some(default_ip) = default_route_ipv4()
+        && ipv4_ifaces.iter().any(|iface| iface.ip() == default_ip)
+    {
+        return Some(default_ip);
+    }
 
     // Priority 1: Physical-looking interfaces (wlan, eth, en, wi-fi)
     // EXCLUDING virtual adapters (vethernet, wsl, virtual, etc.)

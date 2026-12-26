@@ -340,7 +340,7 @@ impl DiscoveryService {
             debug!("Resolved local IP for mDNS announce: {}", ip);
         }
 
-        let service_info = ServiceInfo::new(
+        let mut service_info = ServiceInfo::new(
             SERVICE_TYPE,
             &instance_name,
             &hostname,
@@ -349,6 +349,14 @@ impl DiscoveryService {
             properties,
         )?
         .enable_addr_auto();
+
+        // Pin the announcement to the interface that owns the selected
+        // LAN IP. `enable_addr_auto` would otherwise add every local address
+        // to the advertised records, including virtual-adapter addresses.
+        let interface = crate::client::local_interface_name(ip)
+            .map(IfKind::Name)
+            .unwrap_or(IfKind::Addr(ip));
+        service_info.set_interfaces(vec![interface]);
 
         // Retry `Again` (daemon command queue full) with a bounded number of
         // attempts: an unbounded loop here could hang startup indefinitely if
