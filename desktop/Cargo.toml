@@ -44,7 +44,7 @@ fs2 = "0.4"
 enigo = "0.6"
 single-instance = { git = "https://github.com/WLBF/single-instance", version = "0.3", rev = "b3fae2c90a24f4a53e5944fc2ab828c1c35944cb" }
 image = "0.25"
-mimalloc = { version = "0.1", default-features = false }
+mimalloc = { version = "3.7", default-features = false }
 unicode-segmentation = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
