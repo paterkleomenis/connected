@@ -49,7 +49,7 @@ mod imp {
             self.window_visible = crate::ipc::window_is_visible();
         }
 
-        fn activate(&mut self, _x: i32, _y: i32) {
+        fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
             crate::ipc::request_wakeup();
         }
 
@@ -61,7 +61,7 @@ mod imp {
                     } else {
                         "Open".to_string()
                     },
-                    activate: Box::new(|_: &mut Self| crate::ipc::toggle_window()),
+                    activate: Box::new(|_: &mut Self, _| crate::ipc::toggle_window()),
                     ..Default::default()
                 }
                 .into(),
@@ -72,7 +72,7 @@ mod imp {
             if active.len() > 1 {
                 for device in &active {
                     menu.push(
-                        SubMenu {
+                        Submenu {
                             label: device.name.clone(),
                             submenu: device_action_items(device),
                             ..Default::default()
@@ -93,7 +93,7 @@ mod imp {
             menu.push(
                 StandardItem {
                     label: "Quit".to_string(),
-                    activate: Box::new(|_: &mut Self| crate::ipc::quit_application()),
+                    activate: Box::new(|_: &mut Self, _| crate::ipc::quit_application()),
                     ..Default::default()
                 }
                 .into(),
@@ -121,7 +121,7 @@ mod imp {
         let mut items: Vec<MenuItem<ConnectedTray>> = vec![
             StandardItem {
                 label: "Send Files...".to_string(),
-                activate: Box::new(|_: &mut ConnectedTray| {
+                activate: Box::new(|_: &mut ConnectedTray, _| {
                     state::send_action(AppAction::PickAndSendFiles);
                 }),
                 ..Default::default()
@@ -129,7 +129,7 @@ mod imp {
             .into(),
             StandardItem {
                 label: "Send Clipboard".to_string(),
-                activate: Box::new(move |_: &mut ConnectedTray| {
+                activate: Box::new(move |_: &mut ConnectedTray, _| {
                     if ip_clipboard.is_empty() || ip_clipboard == "0.0.0.0" {
                         return;
                     }
@@ -146,7 +146,7 @@ mod imp {
             MenuItem::Separator,
             StandardItem {
                 label: "Volume Up".to_string(),
-                activate: Box::new(move |_: &mut ConnectedTray| {
+                activate: Box::new(move |_: &mut ConnectedTray, _| {
                     state::send_action(AppAction::SendMediaCommand {
                         ip: ip_volup.clone(),
                         port,
@@ -158,7 +158,7 @@ mod imp {
             .into(),
             StandardItem {
                 label: "Volume Down".to_string(),
-                activate: Box::new(move |_: &mut ConnectedTray| {
+                activate: Box::new(move |_: &mut ConnectedTray, _| {
                     state::send_action(AppAction::SendMediaCommand {
                         ip: ip_voldown.clone(),
                         port,
@@ -170,7 +170,7 @@ mod imp {
             .into(),
             StandardItem {
                 label: "Mute".to_string(),
-                activate: Box::new(move |_: &mut ConnectedTray| {
+                activate: Box::new(move |_: &mut ConnectedTray, _| {
                     state::send_action(AppAction::SendMediaCommand {
                         ip: ip_mute.clone(),
                         port,
@@ -183,7 +183,7 @@ mod imp {
             MenuItem::Separator,
             StandardItem {
                 label: "Refresh Devices".to_string(),
-                activate: Box::new(|_: &mut ConnectedTray| {
+                activate: Box::new(|_: &mut ConnectedTray, _| {
                     state::send_action(AppAction::RefreshDevices);
                 }),
                 ..Default::default()
@@ -194,12 +194,12 @@ mod imp {
         if is_desktop {
             items.push(MenuItem::Separator);
             items.push(
-                SubMenu {
+                Submenu {
                     label: "Remote Commands".to_string(),
                     submenu: vec![
                         StandardItem {
                             label: "Shutdown".to_string(),
-                            activate: Box::new(move |_: &mut ConnectedTray| {
+                            activate: Box::new(move |_: &mut ConnectedTray, _| {
                                 state::send_action(AppAction::SendRemoteCommand {
                                     ip: ip_shutdown.clone(),
                                     port,
@@ -211,7 +211,7 @@ mod imp {
                         .into(),
                         StandardItem {
                             label: "Restart".to_string(),
-                            activate: Box::new(move |_: &mut ConnectedTray| {
+                            activate: Box::new(move |_: &mut ConnectedTray, _| {
                                 state::send_action(AppAction::SendRemoteCommand {
                                     ip: ip_restart.clone(),
                                     port,
@@ -223,7 +223,7 @@ mod imp {
                         .into(),
                         StandardItem {
                             label: "Sign Out".to_string(),
-                            activate: Box::new(move |_: &mut ConnectedTray| {
+                            activate: Box::new(move |_: &mut ConnectedTray, _| {
                                 state::send_action(AppAction::SendRemoteCommand {
                                     ip: ip_signout.clone(),
                                     port,
