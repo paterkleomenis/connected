@@ -309,6 +309,8 @@ class ConnectedApp(private val context: Context) {
     val isClipboardSyncEnabled = mutableStateOf(false)
     val isMediaControlEnabled = mutableStateOf(false)
     val themeMode = mutableStateOf(ThemeMode.SYSTEM)
+    val blurEnabled = mutableStateOf(true)
+    val blurStrength = mutableStateOf(40)
     private var clipboardSyncJob: kotlinx.coroutines.Job? = null
 
     private val lastRemoteClipboard = AtomicReference("")
@@ -393,6 +395,8 @@ class ConnectedApp(private val context: Context) {
     private val _prefDeviceName = "device_name"
     private val _prefDownloadDir = "download_directory"
     private val _prefThemeMode = "theme_mode"
+    private val _prefBlurEnabled = "blur_enabled"
+    private val _prefBlurStrength = "blur_strength"
 
     fun getCustomDownloadDir(): Uri? {
         val prefs = context.getSharedPreferences(_prefsName, Context.MODE_PRIVATE)
@@ -1372,6 +1376,8 @@ class ConnectedApp(private val context: Context) {
 
             isMediaControlEnabled.value = prefs.getBoolean(_prefMediaControl, false)
             themeMode.value = ThemeMode.fromStorageValue(prefs.getString(_prefThemeMode, null))
+            blurEnabled.value = prefs.getBoolean(_prefBlurEnabled, true)
+            blurStrength.value = prefs.getInt(_prefBlurStrength, 40).coerceIn(0, 100)
 
 
             // Start periodic cleanup of stale pending file transfers (5 minute timeout)
@@ -3177,6 +3183,24 @@ class ConnectedApp(private val context: Context) {
         themeMode.value = mode
         context.getSharedPreferences(_prefsName, Context.MODE_PRIVATE).edit {
             putString(_prefThemeMode, mode.storageValue)
+        }
+    }
+
+    fun setBlurEnabled(enabled: Boolean) {
+        blurEnabled.value = enabled
+        context.getSharedPreferences(_prefsName, Context.MODE_PRIVATE).edit {
+            putBoolean(_prefBlurEnabled, enabled)
+        }
+    }
+
+    fun previewBlurStrength(strength: Int) {
+        blurStrength.value = strength.coerceIn(0, 100)
+    }
+
+    fun setBlurStrength(strength: Int) {
+        previewBlurStrength(strength)
+        context.getSharedPreferences(_prefsName, Context.MODE_PRIVATE).edit {
+            putInt(_prefBlurStrength, blurStrength.value)
         }
     }
 

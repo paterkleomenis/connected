@@ -61,6 +61,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.ImeAction
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -80,6 +82,7 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import uniffi.connected_ffi.DiscoveredDevice
 import uniffi.connected_ffi.DeviceType
 import uniffi.connected_ffi.RemoteCommand
@@ -153,6 +156,10 @@ class MainActivity : ComponentActivity() {
             connectedApp.initialize()
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.applySystemWallpaperBackdrop(connectedApp.blurEnabled.value)
+        }
+
         proximityPermissionsLauncher = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) {
@@ -164,7 +171,11 @@ class MainActivity : ComponentActivity() {
         handleShareIntent(intent)
 
         setContent {
-            ConnectedTheme(themeMode = connectedApp.themeMode.value) {
+            ConnectedTheme(
+                themeMode = connectedApp.themeMode.value,
+                blurEnabled = connectedApp.blurEnabled.value,
+                blurStrength = connectedApp.blurStrength.value
+            ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (connectedApp.isBrowsingRemote.value) {
                         RemoteFileBrowser(connectedApp)
@@ -411,13 +422,11 @@ fun RemoteFileBrowser(app: ConnectedApp) {
 
         // Download progress indicator
         if (downloadProgress != null) {
-            Card(
+            GlassCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 8.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer
-                )
+                containerColor = MaterialTheme.colorScheme.primaryContainer
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Row(
@@ -464,7 +473,7 @@ fun RemoteFileBrowser(app: ConnectedApp) {
         LazyColumn(modifier = Modifier.padding(top = 8.dp)) {
             if (app.currentRemotePath.value != "/") {
                 item {
-                    Card(
+                    GlassCard(
                         modifier = Modifier.padding(vertical = 4.dp).fillMaxWidth(),
                         onClick = {
                             val current = app.currentRemotePath.value
@@ -498,7 +507,7 @@ fun RemoteFileBrowser(app: ConnectedApp) {
                 }
 
                 val isDirectory = file.entryType == uniffi.connected_ffi.FfiFsEntryType.DIRECTORY
-                Card(
+                GlassCard(
                     modifier = Modifier.padding(vertical = 4.dp).fillMaxWidth(),
                     onClick = {
                         if (isDirectory) {
@@ -649,41 +658,53 @@ fun MainAppNavigation(
         }
     }
 
+    val glassEnabled = LocalGlassStyle.current.enabled
+
     Scaffold(
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
-                NavigationBarItem(
-                    icon = { Icon(painterResource(R.drawable.ic_nav_devices), contentDescription = "Devices") },
-                    label = { Text("Devices") },
-                    selected = currentScreen == Screen.Home,
-                    onClick = { currentScreen = Screen.Home },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+            Column {
+                if (glassEnabled) {
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant
                     )
-                )
-                NavigationBarItem(
-                    icon = { Icon(painterResource(R.drawable.ic_nav_settings), contentDescription = "Settings") },
-                    label = { Text("Settings") },
-                    selected = currentScreen == Screen.Settings,
-                    onClick = {
-                        currentScreen = Screen.Settings
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
-                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = if (glassEnabled) 0.dp else NavigationBarDefaults.Elevation
+                ) {
+                    NavigationBarItem(
+                        icon = { Icon(painterResource(R.drawable.ic_nav_devices), contentDescription = "Devices") },
+                        label = { Text("Devices") },
+                        selected = currentScreen == Screen.Home,
+                        onClick = { currentScreen = Screen.Home },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     )
-                )
+                    NavigationBarItem(
+                        icon = { Icon(painterResource(R.drawable.ic_nav_settings), contentDescription = "Settings") },
+                        label = { Text("Settings") },
+                        selected = currentScreen == Screen.Settings,
+                        onClick = {
+                            currentScreen = Screen.Settings
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    )
+                }
             }
         }
     ) { paddingValues ->
@@ -1056,8 +1077,8 @@ fun HomeScreen(
 
         // Transfer status at bottom
         if (connectedApp.transferStatus.value.isNotEmpty() && connectedApp.transferStatus.value != "Idle") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+            GlassCard(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
             ) {
                 Row(
@@ -1312,8 +1333,7 @@ fun SettingsScreen(
 
         // Device Name Section
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            GlassCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1353,8 +1373,7 @@ fun SettingsScreen(
                 emptyList()
             }
             val peerNames = trustedPeers.associate { it.deviceId to it.name }
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            GlassCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1433,8 +1452,7 @@ fun SettingsScreen(
 
         // Download Directory Section
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            GlassCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1481,8 +1499,7 @@ fun SettingsScreen(
         item {
             var isStoppingService by remember { mutableStateOf(false) }
 
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            GlassCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1561,8 +1578,7 @@ fun SettingsScreen(
 
         // Media Control Section
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            GlassCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1626,8 +1642,7 @@ fun SettingsScreen(
         if (ConnectedApp.isPhoneLinkSupported) {
             // Phone Link / Telephony Section (sideload-only feature)
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                GlassCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -1707,8 +1722,7 @@ fun SettingsScreen(
 
         // Shared Folder Section
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            GlassCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1771,8 +1785,7 @@ fun SettingsScreen(
         // Troubleshooting Section
         if (connectedApp.isMediaControlEnabled.value && !isNotificationAccessGranted) {
             item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                GlassCard(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -1800,8 +1813,7 @@ fun SettingsScreen(
         }
 
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            GlassCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -1829,13 +1841,81 @@ fun SettingsScreen(
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Blurred backdrop",
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    "Frosted glass over your blurred wallpaper"
+                                } else {
+                                    "Frosted glass over a blurry backdrop"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = connectedApp.blurEnabled.value,
+                            onCheckedChange = { connectedApp.setBlurEnabled(it) }
+                        )
+                    }
+
+                    if (connectedApp.blurEnabled.value) {
+                        val strength = connectedApp.blurStrength.value
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Blur strength",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                "$strength%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        val sliderState = rememberSliderState(
+                            value = strength.toFloat(),
+                            trackRange = 0f..100f
+                        )
+                        sliderState.value = strength.toFloat()
+                        Slider(
+                            state = sliderState,
+                            onValueChange = {
+                                connectedApp.previewBlurStrength(it.roundToInt())
+                            },
+                            onValueChangeFinished = {
+                                connectedApp.setBlurStrength(connectedApp.blurStrength.value)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            "Lower values make the glass more opaque; higher values reveal more of the blurred backdrop.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }
 
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+            GlassCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -2277,7 +2357,7 @@ fun DeviceItem(
     var showRemoteInput by remember { mutableStateOf(false) }
     val phoneDataKind = remember { mutableStateOf<PhoneDataKind?>(null) }
 
-    Card(modifier = Modifier.padding(vertical = 4.dp).fillMaxWidth()) {
+    GlassCard(modifier = Modifier.padding(vertical = 4.dp).fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp).fillMaxWidth()) {
             // Top row: Device info and action buttons
             Row(
@@ -2330,7 +2410,7 @@ fun DeviceItem(
                             IconButton(onClick = { showMenu = true }) {
                                 Icon(painterResource(R.drawable.ic_settings), contentDescription = "Options")
                             }
-                            DropdownMenu(
+                            GlassDropdownMenu(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
@@ -2461,7 +2541,7 @@ fun DeviceItem(
                                             },
                                             onClick = { showRemoteMenu = true }
                                         )
-                                        DropdownMenu(
+                                        GlassDropdownMenu(
                                             expanded = showRemoteMenu,
                                             onDismissRequest = { showRemoteMenu = false }
                                         ) {
@@ -2833,235 +2913,249 @@ private fun RemoteInputOverlay(
         }
     }
 
+    val glassStyle = LocalGlassStyle.current
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            blurBehindRadius = if (glassStyle.enabled) 72.dp else Dp.Unspecified,
+            scrimAlpha = if (glassStyle.enabled) 0f else Float.NaN
+        )
     ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .safeDrawingPadding()
-                    .imePadding()
-                    .padding(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_desktop),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Remote Input",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        Text(
-                            text = device.name,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close")
-                    }
-                }
-
-                Text(
-                    text = when {
-                        startError != null -> "Could not start remote input: $startError"
-                        connected -> "Session active. If your desktop is showing a permission prompt, approve it once — it will be remembered."
-                        else -> "Waiting for this computer. Enable Remote Input in Settings there; on Wayland, approve the system permission prompt once."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = when {
-                        startError != null -> MaterialTheme.colorScheme.error
-                        connected -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.padding(vertical = 6.dp)
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (glassStyle.enabled && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                BlurBackdrop(
+                    dark = glassStyle.dark,
+                    modifier = Modifier.fillMaxSize()
                 )
-
-                RemoteTouchpad(
+            }
+            Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp),
-                    onMotion = { dx, dy ->
-                        send(
-                            listOf(
-                                RemoteInputEvent.PointerMotion(dx * 1.35f, dy * 1.35f)
-                            )
-                        )
-                    },
-                    onScroll = { dx, dy ->
-                        send(listOf(RemoteInputEvent.Scroll(dx, dy)))
-                    },
-                    onZoom = { zoomIn -> zoom(zoomIn) },
-                    onThreeFingerSwipe = { dx, dy -> threeFingerSwipe(dx, dy) },
-                    onLeftDown = {
-                        if (!dragActive) {
-                            tapDragActive = true
-                            send(listOf(remoteButton(REMOTE_BTN_LEFT, true)))
-                            typedText = ""
-                        }
-                        overviewOpenByGesture = false
-                    },
-                    onLeftUp = {
-                        if (tapDragActive) {
-                            tapDragActive = false
-                            send(listOf(remoteButton(REMOTE_BTN_LEFT, false)))
-                        }
-                    },
-                    onClick = { fingers ->
-                        click(
-                            when (fingers) {
-                                1 -> REMOTE_BTN_LEFT
-                                2 -> REMOTE_BTN_RIGHT
-                                else -> REMOTE_BTN_MIDDLE
-                            }
-                        )
-                    }
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .fillMaxSize()
+                        .safeDrawingPadding()
+                        .imePadding()
+                        .padding(12.dp)
                 ) {
-                    OutlinedButton(
-                        onClick = { click(REMOTE_BTN_LEFT) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) { Text("Left") }
-                    OutlinedButton(
-                        onClick = { click(REMOTE_BTN_RIGHT) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) { Text("Right") }
-                    OutlinedButton(
-                        onClick = { click(REMOTE_BTN_MIDDLE) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) { Text("Middle") }
-                    Button(
-                        onClick = {
-                            dragActive = !dragActive
-                            send(listOf(remoteButton(REMOTE_BTN_LEFT, dragActive)))
-                            typedText = ""
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_desktop),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Remote Input",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = device.name,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close")
+                        }
+                    }
+
+                    Text(
+                        text = when {
+                            startError != null -> "Could not start remote input: $startError"
+                            connected -> "Session active. If your desktop is showing a permission prompt, approve it once — it will be remembered."
+                            else -> "Waiting for this computer. Enable Remote Input in Settings there; on Wayland, approve the system permission prompt once."
                         },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                        colors = if (dragActive) {
-                            ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.tertiary
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            startError != null -> MaterialTheme.colorScheme.error
+                            connected -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(vertical = 6.dp)
+                    )
+
+                    RemoteTouchpad(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        onMotion = { dx, dy ->
+                            send(
+                                listOf(
+                                    RemoteInputEvent.PointerMotion(dx * 1.35f, dy * 1.35f)
+                                )
                             )
-                        } else {
-                            ButtonDefaults.buttonColors()
+                        },
+                        onScroll = { dx, dy ->
+                            send(listOf(RemoteInputEvent.Scroll(dx, dy)))
+                        },
+                        onZoom = { zoomIn -> zoom(zoomIn) },
+                        onThreeFingerSwipe = { dx, dy -> threeFingerSwipe(dx, dy) },
+                        onLeftDown = {
+                            if (!dragActive) {
+                                tapDragActive = true
+                                send(listOf(remoteButton(REMOTE_BTN_LEFT, true)))
+                                typedText = ""
+                            }
+                            overviewOpenByGesture = false
+                        },
+                        onLeftUp = {
+                            if (tapDragActive) {
+                                tapDragActive = false
+                                send(listOf(remoteButton(REMOTE_BTN_LEFT, false)))
+                            }
+                        },
+                        onClick = { fingers ->
+                            click(
+                                when (fingers) {
+                                    1 -> REMOTE_BTN_LEFT
+                                    2 -> REMOTE_BTN_RIGHT
+                                    else -> REMOTE_BTN_MIDDLE
+                                }
+                            )
                         }
-                    ) { Text(if (dragActive) "Release" else "Drag") }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { send(listOf(RemoteInputEvent.Scroll(0f, 120f))) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                    ) { Text("Scroll Up") }
-                    OutlinedButton(
-                        onClick = { send(listOf(RemoteInputEvent.Scroll(0f, -120f))) },
-                        modifier = Modifier.weight(1f),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-                    ) { Text("Scroll Down") }
-                }
-
-                OutlinedTextField(
-                    value = typedText,
-                    onValueChange = { applyTypedText(it) },
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    singleLine = true,
-                    label = { Text("Type on desktop") },
-                    placeholder = { Text("Sent live as you type") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        onClick = { clearTypedText() },
-                        enabled = typedText.isNotEmpty(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                    ) { Text("Clear") }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(top = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(
-                        selected = ctrlPressed,
-                        onClick = { ctrlPressed = !ctrlPressed },
-                        label = { Text("Ctrl") }
                     )
-                    FilterChip(
-                        selected = altPressed,
-                        onClick = { altPressed = !altPressed },
-                        label = { Text("Alt") }
-                    )
-                    FilterChip(
-                        selected = shiftPressed,
-                        onClick = { shiftPressed = !shiftPressed },
-                        label = { Text("Shift") }
-                    )
-                    FilterChip(
-                        selected = superPressed,
-                        onClick = { superPressed = !superPressed },
-                        label = { Text("Super") }
-                    )
-                    RemoteKeyButton("Esc") { sendKey(KEYSYM_ESCAPE) }
-                    RemoteKeyButton("Tab") { sendKey(KEYSYM_TAB) }
-                    RemoteKeyButton("Enter") { sendKey(KEYSYM_RETURN) }
-                    RemoteKeyButton("Bksp") {
-                        // Keep the live buffer aligned with a plain Backspace.
-                        // A modified Backspace may delete an application-defined
-                        // word or line, so drop the buffer instead of guessing.
-                        val modified = activeModifiers().isNotEmpty()
-                        sendKey(KEYSYM_BACKSPACE, resetLiveText = false)
-                        typedText = if (modified) "" else dropLastGrapheme(typedText)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { click(REMOTE_BTN_LEFT) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) { Text("Left") }
+                        OutlinedButton(
+                            onClick = { click(REMOTE_BTN_RIGHT) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) { Text("Right") }
+                        OutlinedButton(
+                            onClick = { click(REMOTE_BTN_MIDDLE) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                        ) { Text("Middle") }
+                        Button(
+                            onClick = {
+                                dragActive = !dragActive
+                                send(listOf(remoteButton(REMOTE_BTN_LEFT, dragActive)))
+                                typedText = ""
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            colors = if (dragActive) {
+                                ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.tertiary
+                                )
+                            } else {
+                                ButtonDefaults.buttonColors()
+                            }
+                        ) { Text(if (dragActive) "Release" else "Drag") }
                     }
-                    RemoteKeyButton("Del") { sendKey(KEYSYM_DELETE) }
-                    RemoteKeyButton("Ins") { sendKey(KEYSYM_INSERT) }
-                    RemoteKeyButton("Home") { sendKey(KEYSYM_HOME) }
-                    RemoteKeyButton("End") { sendKey(KEYSYM_END) }
-                    RemoteKeyButton("PgUp") { sendKey(KEYSYM_PAGE_UP) }
-                    RemoteKeyButton("PgDn") { sendKey(KEYSYM_PAGE_DOWN) }
-                    RemoteKeyButton("←") { sendKey(KEYSYM_LEFT) }
-                    RemoteKeyButton("↑") { sendKey(KEYSYM_UP) }
-                    RemoteKeyButton("↓") { sendKey(KEYSYM_DOWN) }
-                    RemoteKeyButton("→") { sendKey(KEYSYM_RIGHT) }
-                }
 
-                Text(
-                    text = "Drag: move · tap: left · two-finger tap: right · three-finger tap: middle\n" +
-                            "Two-finger drag: scroll · pinch: zoom · double-tap + drag: select\n" +
-                            "Three-finger swipe: ↑ Activities · ↑ again Apps · ↓ Back · ←/→ Workspaces",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp)
-                )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { send(listOf(RemoteInputEvent.Scroll(0f, 120f))) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) { Text("Scroll Up") }
+                        OutlinedButton(
+                            onClick = { send(listOf(RemoteInputEvent.Scroll(0f, -120f))) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) { Text("Scroll Down") }
+                    }
+
+                    OutlinedTextField(
+                        value = typedText,
+                        onValueChange = { applyTypedText(it) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        singleLine = true,
+                        label = { Text("Type on desktop") },
+                        placeholder = { Text("Sent live as you type") },
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done)
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { clearTypedText() },
+                            enabled = typedText.isNotEmpty(),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        ) { Text("Clear") }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = ctrlPressed,
+                            onClick = { ctrlPressed = !ctrlPressed },
+                            label = { Text("Ctrl") }
+                        )
+                        FilterChip(
+                            selected = altPressed,
+                            onClick = { altPressed = !altPressed },
+                            label = { Text("Alt") }
+                        )
+                        FilterChip(
+                            selected = shiftPressed,
+                            onClick = { shiftPressed = !shiftPressed },
+                            label = { Text("Shift") }
+                        )
+                        FilterChip(
+                            selected = superPressed,
+                            onClick = { superPressed = !superPressed },
+                            label = { Text("Super") }
+                        )
+                        RemoteKeyButton("Esc") { sendKey(KEYSYM_ESCAPE) }
+                        RemoteKeyButton("Tab") { sendKey(KEYSYM_TAB) }
+                        RemoteKeyButton("Enter") { sendKey(KEYSYM_RETURN) }
+                        RemoteKeyButton("Bksp") {
+                            // Keep the live buffer aligned with a plain Backspace.
+                            // A modified Backspace may delete an application-defined
+                            // word or line, so drop the buffer instead of guessing.
+                            val modified = activeModifiers().isNotEmpty()
+                            sendKey(KEYSYM_BACKSPACE, resetLiveText = false)
+                            typedText = if (modified) "" else dropLastGrapheme(typedText)
+                        }
+                        RemoteKeyButton("Del") { sendKey(KEYSYM_DELETE) }
+                        RemoteKeyButton("Ins") { sendKey(KEYSYM_INSERT) }
+                        RemoteKeyButton("Home") { sendKey(KEYSYM_HOME) }
+                        RemoteKeyButton("End") { sendKey(KEYSYM_END) }
+                        RemoteKeyButton("PgUp") { sendKey(KEYSYM_PAGE_UP) }
+                        RemoteKeyButton("PgDn") { sendKey(KEYSYM_PAGE_DOWN) }
+                        RemoteKeyButton("←") { sendKey(KEYSYM_LEFT) }
+                        RemoteKeyButton("↑") { sendKey(KEYSYM_UP) }
+                        RemoteKeyButton("↓") { sendKey(KEYSYM_DOWN) }
+                        RemoteKeyButton("→") { sendKey(KEYSYM_RIGHT) }
+                    }
+
+                    Text(
+                        text = "Drag: move · tap: left · two-finger tap: right · three-finger tap: middle\n" +
+                                "Two-finger drag: scroll · pinch: zoom · double-tap + drag: select\n" +
+                                "Three-finger swipe: ↑ Activities · ↑ again Apps · ↓ Back · ←/→ Workspaces",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
             }
         }
     }
