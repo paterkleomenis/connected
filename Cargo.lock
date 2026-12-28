@@ -1229,7 +1229,7 @@ dependencies = [
  "serde",
  "serde_json",
  "single-instance",
- "tauri-winrt-notification",
+ "tauri-winrt-notification 0.9.0",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -4368,7 +4368,7 @@ dependencies = [
  "mac-notification-sys",
  "mac-usernotifications",
  "serde",
- "tauri-winrt-notification",
+ "tauri-winrt-notification 0.8.1",
  "zbus 6.9.0",
 ]
 
@@ -6691,6 +6691,17 @@ name = "tauri-winrt-notification"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f37a6c354fd28fc9e322ed9bd47e3959576dad28c9d58ea1cf888cce1c7ccb36"
+dependencies = [
+ "thiserror 2.0.27",
+ "windows 0.62.2",
+ "windows-version",
+]
+
+[[package]]
+name = "tauri-winrt-notification"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f01786b66918c193611fdfd1c75e665cdd36e3eb081bc31a8820466c2562d16"
 dependencies = [
  "thiserror 2.0.27",
  "windows 0.62.2",
