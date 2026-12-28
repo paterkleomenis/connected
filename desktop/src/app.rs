@@ -129,6 +129,8 @@ pub struct App {
     pub(crate) dialog: Dialog,
     pub(crate) phone_tab: PhoneTab,
     pub(crate) selected_conversation: Option<String>,
+    pub(crate) messages_scroll: gpui::ScrollHandle,
+    pub(crate) last_message_count: usize,
     pub(crate) rename_input: Entity<TextInput>,
     pub(crate) clipboard_area_input: Entity<TextInput>,
     pub(crate) sms_input: Entity<TextInput>,
@@ -234,6 +236,8 @@ impl App {
             dialog: Dialog::None,
             phone_tab: PhoneTab::Messages,
             selected_conversation: None,
+            messages_scroll: gpui::ScrollHandle::new(),
+            last_message_count: 0,
             rename_input,
             clipboard_area_input,
             sms_input,
@@ -559,6 +563,7 @@ impl App {
 
     pub(crate) fn select_conversation(&mut self, id: String, cx: &mut Context<'_, Self>) {
         self.selected_conversation = Some(id.clone());
+        self.last_message_count = 0;
         if let Some((ip, port)) = self.selected_endpoint() {
             state::send_action(AppAction::RequestMessages {
                 ip,

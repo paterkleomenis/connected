@@ -105,6 +105,12 @@ impl App {
                 .get(&thread)
                 .cloned()
                 .unwrap_or_default();
+            let message_count = messages.len();
+            if message_count > 0 && message_count != self.last_message_count {
+                self.messages_scroll.scroll_to_bottom();
+            }
+            self.last_message_count = message_count;
+            let messages_scroll = self.messages_scroll.clone();
 
             let mut bubbles: Vec<AnyElement> = messages
                 .iter()
@@ -205,8 +211,9 @@ impl App {
                         .gap(px(8.0))
                         .p(px(12.0))
                         .rounded(px(theme.radius_md))
-                        .bg(theme.bg_primary)
+                        .when(!theme.glass, |d| d.bg(theme.bg_primary))
                         .overflow_y_scroll()
+                        .track_scroll(&messages_scroll)
                         .children(bubbles),
                 )
                 .child(

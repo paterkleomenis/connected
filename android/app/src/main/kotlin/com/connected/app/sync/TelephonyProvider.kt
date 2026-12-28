@@ -348,6 +348,8 @@ class TelephonyProvider(private val context: Context) {
                 Telephony.Sms.ADDRESS,
                 Telephony.Sms.DATE,
                 Telephony.Sms.READ,
+                Telephony.Sms.SEEN,
+                Telephony.Sms.TYPE,
                 Telephony.Sms.BODY
             ),
             "${Telephony.Sms.THREAD_ID} = ?",
@@ -359,6 +361,8 @@ class TelephonyProvider(private val context: Context) {
             val addressIndex = it.getColumnIndex(Telephony.Sms.ADDRESS)
             val dateIndex = it.getColumnIndex(Telephony.Sms.DATE)
             val readIndex = it.getColumnIndex(Telephony.Sms.READ)
+            val seenIndex = it.getColumnIndex(Telephony.Sms.SEEN)
+            val typeIndex = it.getColumnIndex(Telephony.Sms.TYPE)
             val bodyIndex = it.getColumnIndex(Telephony.Sms.BODY)
 
             while (it.moveToNext()) {
@@ -377,11 +381,14 @@ class TelephonyProvider(private val context: Context) {
                     }
                 }
 
-                if (readIndex >= 0) {
-                    val read = it.getInt(readIndex)
-                    if (read == 0) {
-                        unreadCount++
-                    }
+                // Samsung Messages (and some other apps) mark messages as
+                // seen without updating READ, leaving read=0/seen=1 rows that
+                // are already read in the system app. Treat either flag as read.
+                val read = if (readIndex >= 0) it.getInt(readIndex) else 0
+                val seen = if (seenIndex >= 0) it.getInt(seenIndex) else read
+                val type = if (typeIndex >= 0) it.getInt(typeIndex) else Telephony.Sms.MESSAGE_TYPE_INBOX
+                if (type == Telephony.Sms.MESSAGE_TYPE_INBOX && read == 0 && seen == 0) {
+                    unreadCount++
                 }
             }
         }
@@ -392,6 +399,7 @@ class TelephonyProvider(private val context: Context) {
                 Telephony.Mms._ID,
                 Telephony.Mms.DATE,
                 Telephony.Mms.READ,
+                Telephony.Mms.SEEN,
                 Telephony.Mms.MESSAGE_BOX
             ),
             "${Telephony.Mms.THREAD_ID} = ?",
@@ -403,10 +411,12 @@ class TelephonyProvider(private val context: Context) {
             val idIndex = it.getColumnIndex(Telephony.Mms._ID)
             val dateIndex = it.getColumnIndex(Telephony.Mms.DATE)
             val readIndex = it.getColumnIndex(Telephony.Mms.READ)
+            val seenIndex = it.getColumnIndex(Telephony.Mms.SEEN)
             val msgBoxIndex = it.getColumnIndex(Telephony.Mms.MESSAGE_BOX)
 
             while (it.moveToNext()) {
                 val mmsId = if (idIndex >= 0) it.getString(idIndex) else null
+                val msgBox = if (msgBoxIndex >= 0) it.getInt(msgBoxIndex) else MMS_MESSAGE_BOX_INBOX
 
                 if (dateIndex >= 0) {
                     val rawDate = it.getLong(dateIndex)
@@ -419,12 +429,13 @@ class TelephonyProvider(private val context: Context) {
                     }
                 }
 
-                if (readIndex >= 0 && it.getInt(readIndex) == 0) {
+                val read = if (readIndex >= 0) it.getInt(readIndex) else 0
+                val seen = if (seenIndex >= 0) it.getInt(seenIndex) else read
+                if (msgBox == MMS_MESSAGE_BOX_INBOX && read == 0 && seen == 0) {
                     unreadCount++
                 }
 
                 if (!mmsId.isNullOrEmpty()) {
-                    val msgBox = if (msgBoxIndex >= 0) it.getInt(msgBoxIndex) else MMS_MESSAGE_BOX_INBOX
                     val address = getMmsAddress(resolver, mmsId, isMmsOutgoing(msgBox))
                     if (address.isNotEmpty()) {
                         addresses.add(address)
@@ -483,6 +494,7 @@ class TelephonyProvider(private val context: Context) {
                 Telephony.Sms.DATE,
                 Telephony.Sms.TYPE,
                 Telephony.Sms.READ,
+                Telephony.Sms.SEEN,
                 Telephony.Sms.STATUS
             ),
             "${Telephony.Sms.THREAD_ID} = ?",
@@ -498,6 +510,7 @@ class TelephonyProvider(private val context: Context) {
             val dateIndex = it.getColumnIndex(Telephony.Sms.DATE)
             val typeIndex = it.getColumnIndex(Telephony.Sms.TYPE)
             val readIndex = it.getColumnIndex(Telephony.Sms.READ)
+            val seenIndex = it.getColumnIndex(Telephony.Sms.SEEN)
             val statusIndex = it.getColumnIndex(Telephony.Sms.STATUS)
 
             while (it.moveToNext()) {
@@ -510,6 +523,7 @@ class TelephonyProvider(private val context: Context) {
                 val date = if (dateIndex >= 0) it.getLong(dateIndex) else 0L
                 val type = if (typeIndex >= 0) it.getInt(typeIndex) else 0
                 val read = if (readIndex >= 0) it.getInt(readIndex) == 1 else false
+                val seen = if (seenIndex >= 0) it.getInt(seenIndex) == 1 else false
                 val status = if (statusIndex >= 0) it.getInt(statusIndex) else -1
 
                 val isOutgoing = type == Telephony.Sms.MESSAGE_TYPE_SENT ||
@@ -524,7 +538,7 @@ class TelephonyProvider(private val context: Context) {
                         body = body,
                         timestamp = date.toULong(),
                         isOutgoing = isOutgoing,
-                        isRead = read,
+                        isRead = read || seen,
                         status = mapSmsStatus(type, status),
                         attachments = emptyList()
                     )
@@ -554,6 +568,7 @@ class TelephonyProvider(private val context: Context) {
                 Telephony.Mms.THREAD_ID,
                 Telephony.Mms.DATE,
                 Telephony.Mms.READ,
+                Telephony.Mms.SEEN,
                 Telephony.Mms.MESSAGE_BOX
             ),
             "${Telephony.Mms.THREAD_ID} = ?",
@@ -566,6 +581,7 @@ class TelephonyProvider(private val context: Context) {
             val threadIndex = it.getColumnIndex(Telephony.Mms.THREAD_ID)
             val dateIndex = it.getColumnIndex(Telephony.Mms.DATE)
             val readIndex = it.getColumnIndex(Telephony.Mms.READ)
+            val seenIndex = it.getColumnIndex(Telephony.Mms.SEEN)
             val msgBoxIndex = it.getColumnIndex(Telephony.Mms.MESSAGE_BOX)
 
             while (it.moveToNext()) {
@@ -577,6 +593,7 @@ class TelephonyProvider(private val context: Context) {
                 val timestamp = normalizeMmsTimestamp(rawDate)
                 val msgBox = if (msgBoxIndex >= 0) it.getInt(msgBoxIndex) else MMS_MESSAGE_BOX_INBOX
                 val read = if (readIndex >= 0) it.getInt(readIndex) == 1 else false
+                val seen = if (seenIndex >= 0) it.getInt(seenIndex) == 1 else false
                 val isOutgoing = isMmsOutgoing(msgBox)
                 val address = getMmsAddress(resolver, mmsId, isOutgoing)
                 val content = getMmsContent(resolver, mmsId, remainingInlineBudget)
@@ -597,7 +614,7 @@ class TelephonyProvider(private val context: Context) {
                         body = body,
                         timestamp = timestamp.toULong(),
                         isOutgoing = isOutgoing,
-                        isRead = read,
+                        isRead = read || seen,
                         status = mapMmsStatus(msgBox, isOutgoing),
                         attachments = content.attachments
                     )
@@ -620,6 +637,7 @@ class TelephonyProvider(private val context: Context) {
                 Telephony.Mms.THREAD_ID,
                 Telephony.Mms.DATE,
                 Telephony.Mms.READ,
+                Telephony.Mms.SEEN,
                 Telephony.Mms.MESSAGE_BOX
             ),
             "${Telephony.Mms.MESSAGE_BOX} = ?",
@@ -632,6 +650,7 @@ class TelephonyProvider(private val context: Context) {
             val threadIndex = it.getColumnIndex(Telephony.Mms.THREAD_ID)
             val dateIndex = it.getColumnIndex(Telephony.Mms.DATE)
             val readIndex = it.getColumnIndex(Telephony.Mms.READ)
+            val seenIndex = it.getColumnIndex(Telephony.Mms.SEEN)
 
             if (!it.moveToFirst() || idIndex < 0) {
                 return null
@@ -641,7 +660,9 @@ class TelephonyProvider(private val context: Context) {
             val threadId = if (threadIndex >= 0) it.getString(threadIndex) ?: "" else ""
             val rawDate = if (dateIndex >= 0) it.getLong(dateIndex) else 0L
             val timestamp = normalizeMmsTimestamp(rawDate)
-            val isRead = if (readIndex >= 0) it.getInt(readIndex) == 1 else false
+            val read = if (readIndex >= 0) it.getInt(readIndex) == 1 else false
+            val seen = if (seenIndex >= 0) it.getInt(seenIndex) == 1 else false
+            val isRead = read || seen
             val address = getMmsAddress(resolver, mmsId, false)
             val content = getMmsContent(resolver, mmsId, MMS_INLINE_PAYLOAD_BUDGET_BYTES)
             val hasInlineImage = content.attachments.any { attachment ->
