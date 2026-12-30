@@ -1,5 +1,5 @@
 Name:           connected-desktop
-Version:        3.6.1
+Version:        3.6.2
 Release:        1%{?dist}
 Summary:        High-speed, offline, cross-platform ecosystem bridging devices
 
@@ -65,6 +65,9 @@ install -Dm644 %{SOURCE4} %{buildroot}%{_datadir}/licenses/%{name}/LICENSE-APACH
 %{_datadir}/icons/hicolor/512x512/apps/%{name}.png
 
 %changelog
+* Wed Dec 30 2026 Connected Team <paterkleomenis@protonmail.com> - 3.6.2-1
+- Update to 3.6.2
+
 * Sun Dec 20 2026 Connected Team <paterkleomenis@protonmail.com> - 3.6.1-1
 - Update to 3.6.1
 
