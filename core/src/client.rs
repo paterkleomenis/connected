@@ -1553,6 +1553,78 @@ impl ConnectedClient {
         self.end_pairing_fingerprint(fingerprint, "cancelled").await
     }
 
+    /// Approve an incoming pairing request by its **authenticated**
+    /// fingerprint and send the trust confirmation to the address the request
+    /// arrived from.
+    ///
+    /// This is the headless-safe counterpart to calling [`Self::trust_device`]
+    /// followed by [`Self::send_trust_confirmation`] with a discovered address.
+    /// It does not depend on mDNS: the listening endpoint recorded with the
+    /// pending request is used. `device_id` and `name` are peer-claimed
+    /// metadata only and never authorize the pairing; the fingerprint does.
+    pub async fn approve_pairing_fingerprint(
+        &self,
+        fingerprint: &str,
+        device_id: Option<String>,
+        name: String,
+    ) -> Result<()> {
+        // Look up (and validate) the authenticated pending request before
+        // changing trust state, so an expired/unknown fingerprint fails closed.
+        let (claimed_device_id, incoming_addr, listening_port) = {
+            let mut requests = self.pending_pairing_requests.write();
+            requests
+                .retain(|_, request| request.created_at.elapsed() < PENDING_PAIRING_REQUEST_TTL);
+            match requests.get(fingerprint) {
+                Some(record) => (record.device_id.clone(), record.addr, record.listening_port),
+                None => {
+                    return Err(ConnectedError::PairingFailed(
+                        "Pairing request is no longer active".to_string(),
+                    ));
+                }
+            }
+        };
+
+        let resolved_device_id = device_id.or(Some(claimed_device_id.clone()));
+        let target_port = if listening_port != 0 {
+            listening_port
+        } else {
+            // An unsolicited HandshakeAck carries no listening port. Fall back
+            // to discovery by device id, never to the handshake's source port.
+            self.discovery
+                .get_discovered_devices()
+                .into_iter()
+                .find(|device| device.id == claimed_device_id)
+                .map(|device| device.port)
+                .filter(|port| *port != 0)
+                .ok_or_else(|| {
+                    ConnectedError::PairingFailed(
+                        "Cannot confirm pairing: peer listening port is unknown".to_string(),
+                    )
+                })?
+        };
+
+        let was_trusted = self.key_store.read().is_trusted(fingerprint);
+        self.trust_device(fingerprint.to_string(), resolved_device_id, name)?;
+        if let Err(error) = self
+            .send_trust_confirmation(incoming_addr.ip(), target_port)
+            .await
+        {
+            // The confirmation could not be delivered. Do not leave a
+            // one-sided trust grant behind unless this identity was already
+            // trusted before the call.
+            if !was_trusted
+                && let Err(rollback) = self.key_store.write().unpair_peer(fingerprint.to_string())
+            {
+                warn!(
+                    "failed to roll back local trust after confirmation failure for {}: {}",
+                    fingerprint, rollback
+                );
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     async fn end_pairing_fingerprint(&self, fingerprint: &str, reason: &str) -> Result<()> {
         // Resolve the exact connection behind the request from the pending
         // record itself: it is keyed by the connection's TLS fingerprint and
@@ -3206,6 +3278,77 @@ impl ConnectedClient {
         target_port: u16,
         file_path: PathBuf,
     ) -> Result<String> {
+        let expected_fingerprint = self.expected_fingerprint_for_endpoint(target_ip, target_port);
+        let peer_name = target_ip.to_string();
+        self.send_file_prepared(
+            target_ip,
+            target_port,
+            file_path,
+            expected_fingerprint,
+            peer_name,
+        )
+        .await
+    }
+
+    /// Send a file or directory to a device that must already be trusted,
+    /// pinning the connection to that device's stored TLS fingerprint.
+    ///
+    /// Unlike [`Self::send_file`], this does not rely on mDNS/discovery to
+    /// bind the endpoint to an identity. It is intended for callers such as the
+    /// headless daemon that already resolved a trusted device and endpoint.
+    /// Fails closed if the device is not trusted or its identity is ambiguous.
+    pub async fn send_file_to_trusted_device(
+        &self,
+        device_id: &str,
+        target_ip: IpAddr,
+        target_port: u16,
+        file_path: PathBuf,
+    ) -> Result<String> {
+        if target_port == 0 {
+            return Err(ConnectedError::InvalidAddress(
+                "Target port must not be zero".to_string(),
+            ));
+        }
+
+        let matches: Vec<_> = self
+            .key_store
+            .read()
+            .get_trusted_peers()
+            .into_iter()
+            .filter(|peer| {
+                peer.status == PeerStatus::Trusted && peer.device_id.as_deref() == Some(device_id)
+            })
+            .collect();
+
+        let peer = match matches.len() {
+            0 => return Err(ConnectedError::PeerNotTrusted),
+            1 => matches.into_iter().next().expect("checked length"),
+            _ => {
+                return Err(ConnectedError::PairingFailed(format!(
+                    "Multiple trusted identities claim device '{device_id}'"
+                )));
+            }
+        };
+
+        let peer_name = peer.name.unwrap_or_else(|| device_id.to_string());
+        self.send_file_prepared(
+            target_ip,
+            target_port,
+            file_path,
+            Some(peer.fingerprint),
+            peer_name,
+        )
+        .await
+    }
+
+    async fn send_file_prepared(
+        &self,
+        target_ip: IpAddr,
+        target_port: u16,
+        file_path: PathBuf,
+        expected_fingerprint: Option<String>,
+        peer_name: String,
+    ) -> Result<String> {
         if !file_path.exists() {
             return Err(ConnectedError::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -3218,14 +3361,12 @@ impl ConnectedClient {
         // maps to a known device, the connection must present exactly that
         // device's certificate. Only genuinely unknown endpoints (explicit
         // first-contact sends, receiver-prompted) use the allow-unknown dial.
-        let expected_fingerprint = self.expected_fingerprint_for_endpoint(target_ip, target_port);
         let connection = self
             .dial_for_file_send(addr, expected_fingerprint.as_deref())
             .await?;
 
         let event_tx = self.event_tx.clone();
         let transfer_id = uuid::Uuid::new_v4().to_string();
-        let peer_name = target_ip.to_string(); // In real app, look up name from discovery
 
         // Create cancel flag for this transfer
         let cancel_flag = Arc::new(AtomicBool::new(false));

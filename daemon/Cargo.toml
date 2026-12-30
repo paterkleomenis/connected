@@ -1,0 +1,42 @@
+[package]
+name = "connected-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+name = "connected_daemon"
+path = "src/lib.rs"
+
+[[bin]]
+name = "connectedd"
+path = "src/bin/connectedd.rs"
+
+[[bin]]
+name = "connected"
+path = "src/bin/connected.rs"
+
+[dependencies]
+connected-core = { path = "../core" }
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dirs = "7"
+fs2 = "0.4"
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time = { workspace = true, features = ["formatting"] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+toml = "0.8"
+uuid.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true

@@ -31,7 +31,8 @@ In scope:
 - pairing, trust establishment, and peer-identity verification;
 - the QUIC transport, framing, and file-transfer protocol;
 - the signed update/verification path and release artifacts;
-- the desktop, Android, and iOS clients, including the UniFFI bridge.
+- the desktop, Android, and iOS clients, including the UniFFI bridge;
+- the headless daemon (`connectedd`), its local IPC socket, CLI, and hooks.
 
 Out of scope:
 

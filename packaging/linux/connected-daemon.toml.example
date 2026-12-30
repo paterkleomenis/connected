@@ -1,0 +1,35 @@
+# Connected headless daemon configuration.
+# Restart the daemon after changing this file.
+
+# Device name shown on paired phones and desktops. Defaults to the host name.
+# name = "nas"
+
+# QUIC/UDP port. Peers discover the actual bound port over mDNS; keeping the
+# default stable makes firewall rules simple.
+# port = 47999
+
+# Address to bind and advertise. Defaults to all IPv4 interfaces.
+# bind = "0.0.0.0"
+
+# Where received files are stored. Absolute paths are recommended; relative
+# paths resolve against this config file's directory.
+# inbox = "/srv/connected/inbox"
+
+# Number of completed, failed, or cancelled transfers retained in history.
+# history_limit = 500
+
+# Tracing filter: info, debug, or module-specific directives such as
+# "info,connected_core=debug".
+# log_level = "info"
+
+# Local CLI socket override. Defaults to
+# $XDG_RUNTIME_DIR/connected-daemon.sock.
+# socket = "/run/user/1000/connected-daemon.sock"
+
+# Optional local hooks. Commands run directly (no shell) as the daemon user.
+# Arguments are literal values; placeholders are documented in daemon/README.md.
+#
+# [[hooks]]
+# event = "transfer.received"          # transfer.received | transfer.failed | device.trusted | device.unpaired
+# command = ["/usr/local/bin/import-file", "{path}", "{peer}"]
+# timeout_secs = 60

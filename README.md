@@ -16,6 +16,7 @@ Currently available for **Linux** (AppImage, AUR, Flatpak), **Mac**, **Windows**
 - **Zero Config**: Auto-discovery via mDNS and WiFi Aware.
 - **Secure**: End-to-end encryption for all transfers.
 - **Modern UI**: Beautiful, responsive interfaces using Jetpack Compose (Android) and native GPUI (desktop).
+- **Headless Linux**: Run `connectedd` on a server, NAS, or Raspberry Pi and control it with the `connected` CLI, with persistent history and local automation hooks.
 
 ## Why Connected?
 
@@ -170,6 +171,21 @@ Run the desktop application:
 cargo run -p connected-desktop
 ```
 
+### Headless Linux daemon and CLI
+
+For servers, NAS boxes, and Raspberry Pis, `connectedd` runs Connected without
+a desktop session and `connected` controls it over a private local socket:
+
+```bash
+just build-daemon
+./target/debug/connectedd --help
+./target/debug/connected --help
+```
+
+A systemd user unit and example configuration are included under
+`packaging/linux/`. See [daemon/README.md](daemon/README.md) for pairing,
+sending files, history, hooks, and security details.
+
 ### Firewall: usually nothing to do
 
 Connections are warmed proactively: each side dials its trusted peers on
@@ -211,6 +227,7 @@ on Android) while the receiver's log shows no incoming connection at all.
 - `android/`: Native Android application (Kotlin + Jetpack Compose).
 - `ios/`: Native iOS application (SwiftUI + UniFFI Swift bindings).
 - `ffi/`: UniFFI bindings to expose the Rust `core` to Kotlin and Swift.
+- `daemon/`: Headless Linux daemon (`connectedd`) and local CLI (`connected`).
 
 ## Contributing
 

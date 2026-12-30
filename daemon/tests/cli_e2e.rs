@@ -1,0 +1,754 @@
+//! End-to-end tests driving the real `connectedd` and `connected` binaries.
+
+#![cfg(target_os = "linux")]
+
+use serde_json::Value;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::net::UdpSocket;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+const CONNECTEDD: &str = env!("CARGO_BIN_EXE_connectedd");
+const CONNECTED: &str = env!("CARGO_BIN_EXE_connected");
+
+fn free_port() -> u16 {
+    UdpSocket::bind(("127.0.0.1", 0))
+        .expect("bind ephemeral port")
+        .local_addr()
+        .expect("local addr")
+        .port()
+}
+
+fn test_root(label: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "connected-daemon-e2e-{label}-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&root).expect("create test root");
+    root
+}
+
+fn clean_env(command: &mut Command) {
+    for key in [
+        "CONNECTED_DAEMON_CONFIG",
+        "CONNECTED_DAEMON_SOCKET",
+        "CONNECTED_DAEMON_DATA_DIR",
+        "CONNECTED_DAEMON_STATE_DIR",
+        "CONNECTED_DAEMON_RUNTIME_DIR",
+        "RUST_LOG",
+    ] {
+        command.env_remove(key);
+    }
+}
+
+fn cli_command_for(spec: &DaemonPaths, args: &[&str]) -> Command {
+    let mut command = Command::new(CONNECTED);
+    clean_env(&mut command);
+    command
+        .arg("--config")
+        .arg(&spec.config)
+        .arg("--socket")
+        .arg(&spec.socket)
+        .args(args)
+        .stdin(Stdio::null());
+    command
+}
+
+#[derive(Debug)]
+struct DaemonPaths {
+    config: PathBuf,
+    socket: PathBuf,
+    data: PathBuf,
+    state: PathBuf,
+    runtime: PathBuf,
+    inbox: PathBuf,
+    log: PathBuf,
+}
+
+impl DaemonPaths {
+    fn from_root(root: &Path) -> Self {
+        Self {
+            config: root.join("config.toml"),
+            socket: root.join("connectedd.sock"),
+            data: root.join("data"),
+            state: root.join("state"),
+            runtime: root.join("run"),
+            inbox: root.join("inbox"),
+            log: root.join("daemon.log"),
+        }
+    }
+}
+
+struct TestDaemon {
+    name: String,
+    port: u16,
+    paths: DaemonPaths,
+    extra_config: String,
+    child: Option<Child>,
+}
+
+impl TestDaemon {
+    fn new(root: &Path, name: &str, extra_config: &str) -> Self {
+        let paths = DaemonPaths::from_root(root);
+        std::fs::create_dir_all(&paths.inbox).expect("create inbox");
+        Self {
+            name: name.to_string(),
+            port: free_port(),
+            paths,
+            extra_config: extra_config.to_string(),
+            child: None,
+        }
+    }
+
+    fn start(&mut self) {
+        assert!(self.child.is_none(), "daemon already running");
+        let config = format!(
+            "name = \"{}\"\nport = {}\nbind = \"127.0.0.1\"\ninbox = \"{}\"\nhistory_limit = 50\nlog_level = \"info\"\n{}",
+            self.name,
+            self.port,
+            self.paths.inbox.display(),
+            self.extra_config
+        );
+        std::fs::write(&self.paths.config, config).expect("write config");
+
+        let log = File::create(&self.paths.log).expect("create daemon log");
+        let stderr = log.try_clone().expect("clone log handle");
+        let mut command = Command::new(CONNECTEDD);
+        clean_env(&mut command);
+        command
+            .arg("--config")
+            .arg(&self.paths.config)
+            .arg("--socket")
+            .arg(&self.paths.socket)
+            .arg("--data-dir")
+            .arg(&self.paths.data)
+            .arg("--state-dir")
+            .arg(&self.paths.state)
+            .arg("--runtime-dir")
+            .arg(&self.paths.runtime)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(stderr));
+        let child = command.spawn().expect("spawn connectedd");
+        self.child = Some(child);
+        self.wait_ready();
+    }
+
+    fn wait_ready(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(child) = self.child.as_mut()
+                && let Some(status) = child.try_wait().expect("try_wait daemon")
+            {
+                panic!(
+                    "daemon exited before becoming ready ({status}):\n{}",
+                    self.log_contents()
+                );
+            }
+            let output = self
+                .cli_command(&["--json", "status"])
+                .output()
+                .expect("probe daemon status");
+            if output.status.success() {
+                return;
+            }
+            if Instant::now() >= deadline {
+                panic!(
+                    "daemon did not become ready:\nlast stderr: {}\nlog:\n{}",
+                    String::from_utf8_lossy(&output.stderr),
+                    self.log_contents()
+                );
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn log_contents(&self) -> String {
+        std::fs::read_to_string(&self.paths.log).unwrap_or_default()
+    }
+
+    fn cli_command(&self, args: &[&str]) -> Command {
+        cli_command_for(&self.paths, args)
+    }
+
+    fn cli_output(&self, args: &[&str]) -> Output {
+        self.cli_command(args).output().expect("run connected CLI")
+    }
+
+    fn cli_json(&self, args: &[&str]) -> Value {
+        let output = self.cli_output(args);
+        assert!(
+            output.status.success(),
+            "CLI {:?} failed: stdout={} stderr={} log:\n{}",
+            args,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr),
+            self.log_contents()
+        );
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+            panic!(
+                "CLI {:?} did not return JSON: {error}\nstdout: {}\nstderr: {}",
+                args,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        })
+    }
+
+    fn stop(&mut self) {
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let _ = self.cli_output(&["daemon", "stop"]);
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if child.try_wait().expect("try_wait daemon").is_some() {
+                return;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("daemon did not stop in time:\n{}", self.log_contents());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    fn kill(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn restart(&mut self) {
+        assert!(self.child.is_none());
+        self.start();
+    }
+}
+
+impl Drop for TestDaemon {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn wait_until<T, F>(timeout: Duration, mut probe: F) -> T
+where
+    F: FnMut() -> Option<T>,
+{
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(value) = probe() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "condition timed out");
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn wait_child_output(mut child: Child, timeout: Duration) -> Output {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if child.try_wait().expect("try_wait child").is_some() {
+            return child.wait_with_output().expect("collect child output");
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let output = child.wait_with_output().expect("collect killed child");
+            panic!(
+                "CLI child timed out; stdout={} stderr={}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn pairing_requests(daemon: &TestDaemon) -> Vec<Value> {
+    daemon
+        .cli_json(&["--json", "requests"])
+        .as_array()
+        .expect("requests array")
+        .clone()
+}
+
+fn pair_initiate(initiator: &TestDaemon, receiver: &TestDaemon) -> (Child, Value) {
+    let addr = format!("127.0.0.1:{}", receiver.port);
+    let child = initiator
+        .cli_command(&["--json", "pair", "--addr", &addr])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn initiating pair");
+    let request = wait_until(Duration::from_secs(10), || {
+        pairing_requests(receiver).into_iter().next()
+    });
+    (child, request)
+}
+
+fn pair_and_approve(initiator: &TestDaemon, receiver: &TestDaemon) -> Value {
+    let (child, request) = pair_initiate(initiator, receiver);
+    let fingerprint = request["fingerprint"].as_str().unwrap().to_string();
+    let approved = receiver.cli_json(&["--json", "requests", "approve", &fingerprint]);
+    assert_eq!(approved["name"], initiator.name);
+    let output = wait_child_output(child, Duration::from_secs(45));
+    assert!(
+        output.status.success(),
+        "pairing failed: stdout={} stderr={} receiver log:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        receiver.log_contents()
+    );
+    let operation: Value = serde_json::from_slice(&output.stdout).expect("pair JSON");
+    assert_eq!(operation["state"], "approved");
+    operation
+}
+
+fn find_device<'a>(devices: &'a Value, name: &str) -> &'a Value {
+    devices
+        .as_array()
+        .expect("devices array")
+        .iter()
+        .find(|device| device["name"] == name)
+        .unwrap_or_else(|| panic!("device {name} not found in {devices}"))
+}
+
+fn transfer_by_id<'a>(transfers: &'a Value, id: &str) -> Option<&'a Value> {
+    transfers
+        .as_array()?
+        .iter()
+        .find(|transfer| transfer["id"] == id)
+}
+
+#[test]
+fn pair_send_hook_history_and_restart_preserve_identity() {
+    let root = test_root("full-flow");
+    let hook_out = root.join("hook-out");
+    std::fs::create_dir_all(&hook_out).unwrap();
+    let hook_script = root.join("hook.sh");
+    let script = format!(
+        "#!/bin/sh\nset -eu\nmkdir -p '{out}'\nprintf '%s\\n' \"$1\" > '{out}/arg_path'\nprintf '%s\\n' \"$2\" > '{out}/arg_peer'\nprintf '%s' \"$CONNECTED_PATH\" > '{out}/env_path'\ncat > '{out}/stdin.json'\n",
+        out = hook_out.display()
+    );
+    std::fs::write(&hook_script, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook_script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let hooks = format!(
+        "[[hooks]]\nevent = \"transfer.received\"\ncommand = [\"{}\", \"{{path}}\", \"{{peer}}\"]\ntimeout_secs = 10\n",
+        hook_script.display()
+    );
+    let mut a = TestDaemon::new(&root.join("a"), "Daemon A", "");
+    let mut b = TestDaemon::new(&root.join("b"), "Daemon B", &hooks);
+    a.start();
+    b.start();
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&b.paths.socket)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(
+            std::fs::metadata(&b.paths.runtime)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+    }
+
+    let status_before = b.cli_json(&["--json", "status"]);
+    let device_id_before = status_before["device_id"].as_str().unwrap().to_string();
+    let fingerprint_before = status_before["fingerprint"].as_str().unwrap().to_string();
+
+    let operation = pair_and_approve(&a, &b);
+    assert_eq!(operation["state"], "approved");
+
+    let devices_a = a.cli_json(&["--json", "devices"]);
+    let device_b = find_device(&devices_a, "Daemon B");
+    assert_eq!(device_b["trusted"], true);
+    assert_eq!(device_b["name"], "Daemon B");
+    let devices_b = b.cli_json(&["--json", "devices"]);
+    let device_a = find_device(&devices_b, "Daemon A");
+    assert_eq!(device_a["trusted"], true);
+
+    let source = root.join("report with spaces;$(x).txt");
+    let payload = b"headless transfer payload\n";
+    std::fs::write(&source, payload).unwrap();
+
+    let output = a.cli_output(&["--json", "send", "Daemon B", source.to_str().unwrap()]);
+    assert!(
+        output.status.success(),
+        "send failed: stdout={} stderr={} logs: A={} B={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        a.log_contents(),
+        b.log_contents()
+    );
+    let lines: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("send NDJSON line"))
+        .collect();
+    let last = lines.last().expect("send events");
+    assert_eq!(last["event"], "transfer.completed");
+    assert_eq!(last["transfer"]["status"], "completed");
+    let outgoing_id = last["transfer"]["id"].as_str().unwrap();
+
+    let received_path = b.paths.inbox.join("report with spaces;$(x).txt");
+    assert_eq!(std::fs::read(&received_path).unwrap(), payload);
+
+    let incoming = wait_until(Duration::from_secs(10), || {
+        let transfers = b.cli_json(&["--json", "transfers"]);
+        let transfer = transfers
+            .as_array()?
+            .iter()
+            .find(|transfer| transfer["direction"] == "incoming")
+            .cloned()?;
+        (transfer["status"] == "completed").then_some(transfer)
+    });
+    assert_eq!(incoming["peer"], "Daemon A");
+    assert_eq!(incoming["filename"], "report with spaces;$(x).txt");
+    assert_eq!(
+        incoming["destination_path"],
+        received_path.display().to_string()
+    );
+    assert_eq!(incoming["bytes_total"], payload.len() as u64);
+
+    let completed_outgoing = wait_until(Duration::from_secs(10), || {
+        let transfers = a.cli_json(&["--json", "transfers"]);
+        let transfer = transfer_by_id(&transfers, outgoing_id)?;
+        (transfer["status"] == "completed").then_some(transfer.clone())
+    });
+    assert_eq!(completed_outgoing["peer"], "Daemon B");
+    assert_eq!(
+        completed_outgoing["source_path"],
+        source.display().to_string()
+    );
+
+    // Hook receives the final (safe) path as a literal argv value, fixed env,
+    // and structured JSON on stdin. Shell metacharacters must not be interpreted.
+    let wait_for_hook_file = |name: &str| {
+        wait_until(Duration::from_secs(10), || {
+            let value = std::fs::read_to_string(hook_out.join(name)).ok()?;
+            (!value.is_empty()).then_some(value)
+        })
+    };
+    let arg_path = wait_for_hook_file("arg_path");
+    assert_eq!(arg_path.trim(), received_path.display().to_string());
+    assert_eq!(wait_for_hook_file("arg_peer").trim(), "Daemon A");
+    assert_eq!(
+        wait_for_hook_file("env_path"),
+        received_path.display().to_string()
+    );
+    let hook_json: Value =
+        serde_json::from_str(&wait_for_hook_file("stdin.json")).expect("hook stdin JSON");
+    assert_eq!(hook_json["event"], "transfer.received");
+    assert_eq!(
+        hook_json["transfer"]["filename"],
+        "report with spaces;$(x).txt"
+    );
+    assert_eq!(
+        hook_json["transfer"]["destination_path"],
+        received_path.display().to_string()
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(b.paths.state.join("history.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+
+    // Directories are sent recursively by core through the same pinned path.
+    let folder = root.join("album");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("song.txt"), b"nested directory payload").unwrap();
+    let folder_output = a.cli_output(&["--json", "send", "Daemon B", folder.to_str().unwrap()]);
+    assert!(
+        folder_output.status.success(),
+        "folder send failed: stdout={} stderr={} logs: A={} B={}",
+        String::from_utf8_lossy(&folder_output.stdout),
+        String::from_utf8_lossy(&folder_output.stderr),
+        a.log_contents(),
+        b.log_contents()
+    );
+    assert_eq!(
+        std::fs::read(b.paths.inbox.join("album").join("song.txt")).unwrap(),
+        b"nested directory payload"
+    );
+
+    // Graceful restart preserves identity, trust, and transfer history.
+    b.stop();
+    assert!(
+        !b.paths.socket.exists(),
+        "graceful shutdown must remove socket"
+    );
+    b.restart();
+    let status_after = b.cli_json(&["--json", "status"]);
+    assert_eq!(status_after["device_id"], device_id_before);
+    assert_eq!(status_after["fingerprint"], fingerprint_before);
+    let history_after = b.cli_json(&["--json", "transfers"]);
+    let restored = history_after
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|transfer| transfer["filename"] == "report with spaces;$(x).txt")
+        .expect("completed incoming transfer should survive restart");
+    assert_eq!(restored["status"], "completed");
+    let devices_after = b.cli_json(&["--json", "devices"]);
+    assert_eq!(find_device(&devices_after, "Daemon A")["trusted"], true);
+
+    let unpaired = b.cli_json(&["--json", "unpair", "Daemon A"]);
+    assert_eq!(unpaired["name"], "Daemon A");
+    let devices_without_a = b.cli_json(&["--json", "devices"]);
+    assert!(
+        !devices_without_a
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|device| device["name"] == "Daemon A" && device["trusted"] == true),
+        "unpaired device must no longer be trusted: {devices_without_a}"
+    );
+
+    a.stop();
+    b.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pairing_rejection_leaves_no_trust_and_cancel_stops_transfer() {
+    let root = test_root("reject-cancel");
+    let mut a = TestDaemon::new(&root.join("a"), "Daemon A", "");
+    let mut b = TestDaemon::new(&root.join("b"), "Daemon B", "");
+    a.start();
+    b.start();
+
+    // Subscribe to live daemon events before triggering the pairing request.
+    let mut events_child = b
+        .cli_command(&["--json", "events"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn connected events");
+    let stdout = events_child.stdout.take().expect("events stdout");
+    let (event_tx, event_rx) = mpsc::channel::<String>();
+    thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if event_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let ready: Value = serde_json::from_str(
+        &event_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("events stream should announce readiness"),
+    )
+    .expect("ready JSON");
+    assert_eq!(ready["event"], "stream.ready");
+
+    // Reject path.
+    let (child, request) = pair_initiate(&a, &b);
+    let fingerprint = request["fingerprint"].as_str().unwrap().to_string();
+    let requested_event = wait_until(Duration::from_secs(10), || {
+        let line = event_rx.recv_timeout(Duration::from_secs(5)).ok()?;
+        let event: Value = serde_json::from_str(&line).ok()?;
+        (event["event"] == "pairing.requested").then_some(event)
+    });
+    assert_eq!(requested_event["data"]["fingerprint"], fingerprint.as_str());
+    assert_eq!(requested_event["data"]["device_name"], "Daemon A");
+
+    let rejected = b.cli_json(&["--json", "requests", "reject", &fingerprint]);
+    assert_eq!(rejected["rejected"], fingerprint);
+    let output = wait_child_output(child, Duration::from_secs(45));
+    assert!(
+        !output.status.success(),
+        "rejected pairing must fail the initiating CLI"
+    );
+    let _ = events_child.kill();
+    let _ = events_child.wait();
+    assert!(pairing_requests(&b).is_empty());
+    for daemon in [&a, &b] {
+        let devices = daemon.cli_json(&["--json", "devices"]);
+        let any_trusted = devices
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|device| device["trusted"] == true);
+        assert!(!any_trusted, "rejected pairing must not create trust");
+    }
+
+    // Rejection leaves an unpaired record, so a fresh request can be approved.
+    let operation = pair_and_approve(&a, &b);
+    assert_eq!(operation["state"], "approved");
+
+    // Cancel a sufficiently large transfer immediately after it starts.
+    let large = root.join("large.bin");
+    let file = File::create(&large).unwrap();
+    file.set_len(512 * 1024 * 1024).unwrap();
+    file.sync_all().unwrap();
+
+    let output = a.cli_output(&[
+        "--json",
+        "send",
+        "--detach",
+        "Daemon B",
+        large.to_str().unwrap(),
+    ]);
+    assert!(
+        output.status.success(),
+        "detached send failed: {} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let started: Value = serde_json::from_slice(&output.stdout).expect("detach JSON");
+    let id = started["transfers"][0]["id"].as_str().unwrap().to_string();
+
+    let cancel = a.cli_output(&["--json", "cancel", &id]);
+    assert!(
+        cancel.status.success(),
+        "cancel failed: {} {}",
+        String::from_utf8_lossy(&cancel.stdout),
+        String::from_utf8_lossy(&cancel.stderr)
+    );
+    let transfer = wait_until(Duration::from_secs(15), || {
+        let transfers = a.cli_json(&["--json", "transfers"]);
+        let transfer = transfer_by_id(&transfers, &id)?.clone();
+        (transfer["status"] != "active").then_some(transfer)
+    });
+    assert_eq!(transfer["status"], "cancelled", "transfer: {transfer}");
+
+    a.stop();
+    b.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn single_instance_stale_socket_and_config_workflow() {
+    let root = test_root("lifecycle");
+    let mut daemon = TestDaemon::new(&root.join("daemon"), "Lifecycle Daemon", "");
+    daemon.start();
+    let first_identity = daemon.cli_json(&["--json", "status"])["device_id"].clone();
+
+    // A second daemon on the same paths must fail quickly and leave the first running.
+    let conflict_log = root.join("conflict.log");
+    let log = File::create(&conflict_log).unwrap();
+    let stderr = log.try_clone().unwrap();
+    let mut command = Command::new(CONNECTEDD);
+    clean_env(&mut command);
+    command
+        .arg("--config")
+        .arg(&daemon.paths.config)
+        .arg("--socket")
+        .arg(&daemon.paths.socket)
+        .arg("--data-dir")
+        .arg(&daemon.paths.data)
+        .arg("--state-dir")
+        .arg(&daemon.paths.state)
+        .arg("--runtime-dir")
+        .arg(&daemon.paths.runtime)
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(stderr));
+    let mut second = command.spawn().expect("spawn conflicting daemon");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(status) = second.try_wait().unwrap() {
+            assert!(!status.success(), "second daemon must fail");
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = second.kill();
+            let _ = second.wait();
+            panic!("second daemon did not exit");
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let conflict_text = std::fs::read_to_string(&conflict_log).unwrap_or_default();
+    assert!(
+        conflict_text.contains("already running") || conflict_text.contains("already"),
+        "unexpected conflict output: {conflict_text}"
+    );
+    assert!(daemon.cli_output(&["--json", "status"]).status.success());
+
+    // SIGKILL leaves a stale socket. Restart must clean it up safely and resume.
+    daemon.kill();
+    assert!(
+        daemon.paths.socket.exists(),
+        "SIGKILL should leave the socket behind"
+    );
+    daemon.restart();
+    let restarted = daemon.cli_json(&["--json", "status"]);
+    assert_eq!(restarted["device_id"], first_identity);
+
+    // Incoming bypass requests list and single-instance checking are unit-tested;
+    // CLI-level rejection of bad operations should use the request-failure code.
+    let bad = daemon.cli_output(&["--json", "cancel", "does-not-exist"]);
+    assert_eq!(bad.status.code(), Some(4));
+
+    daemon.stop();
+    assert!(!daemon.paths.socket.exists());
+
+    // Config init/check workflow.
+    let config_path = root.join("fresh").join("config.toml");
+    let mut init = Command::new(CONNECTED);
+    clean_env(&mut init);
+    let output = init
+        .arg("--config")
+        .arg(&config_path)
+        .args(["--json", "config", "init"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "config init failed: {:?}", output);
+    assert!(config_path.exists());
+    let mut check = Command::new(CONNECTED);
+    clean_env(&mut check);
+    let output = check
+        .arg("--config")
+        .arg(&config_path)
+        .args(["--json", "config", "check"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "config check failed: {:?}", output);
+    let checked: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(checked["ok"], true);
+    assert_eq!(checked["config_exists"], true);
+    // A second init without --force must not overwrite.
+    let mut init_again = Command::new(CONNECTED);
+    clean_env(&mut init_again);
+    let output = init_again
+        .arg("--config")
+        .arg(&config_path)
+        .args(["config", "init"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
