@@ -5,14 +5,15 @@ Manifests and metadata for the Flatpak packages.
 ## Files
 
 - `io.github.paterkleomenis.Connected.yml` — the Flathub submission
-  manifest. Builds the released git tag and sets `CONNECTED_FLATHUB_BUILD=1`
-  so the app disables its in-app updater (Flathub delivers updates).
+  manifest. Builds the released git tag, sets `CONNECTED_FLATHUB_BUILD=1`
+  so the app disables its in-app updater (Flathub delivers updates), and
+  uses `x-checker-data` to track upstream tags.
 - `connected-desktop-bundle.yml` — the manifest for the self-hosted
   `.flatpak` bundles on GitHub releases (built by
   `.github/workflows/release.yml`, smoke-tested by `ci.yml`). Same as the
   Flathub one, except it keeps `--talk-name=org.freedesktop.Flatpak` for
-  in-app self-updates and `--socket=wayland` for native Wayland rendering,
-  and builds the working tree instead of a tag.
+  in-app self-updates and `--filesystem=host`, and builds the working tree
+  instead of a tag.
 - `cargo-sources.json` — vendored crates, shared by both manifests.
 - `io.github.paterkleomenis.Connected.{desktop,metainfo.xml,png}` — desktop
   entry, AppStream metainfo and 512×512 icon. These ship in the app source
@@ -27,13 +28,14 @@ Manifests and metadata for the Flatpak packages.
 - **Dependencies**: all crates (including the `single-instance` git dep)
   are vendored and checksum-pinned in `cargo-sources.json`, so
   `cargo build --offline --locked` runs without network.
-- **X11 only**: the Flathub manifest exposes `--socket=x11` (with
-  `--share=ipc`) and no `--socket=wayland`. Clipboard sync relies on
-  `arboard`, which on GNOME has no Wayland data-control protocol and needs
-  the X11 clipboard; `fallback-x11` would remove the X11 socket on Wayland
-  sessions and break it. With X11 only, Flatpak unsets `WAYLAND_DISPLAY`,
-  so GPUI and `arboard` use X11 (through XWayland on Wayland sessions), and
-  the Flathub linter, which warns on `wayland` + `x11` together, is clean.
+- **Wayland**: both manifests expose `--socket=wayland` and
+  `--socket=fallback-x11`. On Wayland without X11 (Flatpak on GNOME/Mutter)
+  `arboard` cannot use data-control, so clipboard sync falls back to the
+  Clipboard portal through a RemoteDesktop session (`desktop/src/portal_clipboard.rs`).
+  Notifications use the Notification portal on Flatpak
+  (`desktop/src/state.rs`). The Flathub manifest has only
+  `--filesystem=xdg-download`; users can pick other shared/download folders
+  through the file chooser portal.
   See `FLATHUB_SUBMISSION.md` for the review history.
 
 ## Regenerating cargo-sources.json

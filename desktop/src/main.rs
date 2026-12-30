@@ -16,6 +16,8 @@ mod ipc;
 #[cfg(target_os = "macos")]
 mod macos_media;
 mod mpris_server;
+#[cfg(target_os = "linux")]
+mod portal_clipboard;
 mod remote_commands;
 mod remote_input;
 mod state;

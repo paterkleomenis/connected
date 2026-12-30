@@ -41,14 +41,6 @@ pub fn updates_managed_by() -> Option<&'static str> {
 }
 
 /// Reuse one clipboard connection for the lifetime of the process.
-///
-/// Creating a new [`Clipboard`] on every poll makes `arboard` retry the
-/// Wayland data-control protocol each time. GNOME/Mutter does not implement
-/// that protocol, so Flatpak builds fall back to X11; caching keeps that
-/// fallback from reconnecting (and logging) every 500 ms.
-///
-/// A Flatpak manifest must expose `--socket=x11` (with `--share=ipc`) for
-/// this fallback. `--socket=fallback-x11` is not enough on a Wayland session.
 struct ClipboardCache {
     clipboard: Option<Clipboard>,
     retry_after: Option<Instant>,
@@ -201,7 +193,17 @@ pub fn open_path_with_default_app(path: &std::path::Path) -> Result<(), String> 
 }
 
 pub fn get_system_clipboard() -> String {
-    with_clipboard(|clipboard| clipboard.get_text().unwrap_or_default()).unwrap_or_default()
+    if let Some(text) = with_clipboard(|clipboard| clipboard.get_text().unwrap_or_default()) {
+        return text;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        crate::portal_clipboard::get_text()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        String::new()
+    }
 }
 
 pub fn set_system_clipboard(text: &str) {
@@ -210,8 +212,13 @@ pub fn set_system_clipboard(text: &str) {
         Some(Err(error)) => {
             warn!("Failed to set clipboard: {}", error);
             reset_clipboard();
+            #[cfg(target_os = "linux")]
+            crate::portal_clipboard::set_text(text);
         }
-        None => {}
+        None => {
+            #[cfg(target_os = "linux")]
+            crate::portal_clipboard::set_text(text);
+        }
     }
 }
 

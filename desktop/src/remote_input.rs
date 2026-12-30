@@ -222,6 +222,13 @@ fn notify(title: &str, body: &str) {
                     return;
                 }
             }
+            #[cfg(target_os = "linux")]
+            if connected_core::update::is_installed_via_flatpak() {
+                if let Err(error) = crate::state::send_flatpak_notification(&title, &body, None) {
+                    debug!("Remote-input notification failed: {}", error);
+                }
+                return;
+            }
             if let Err(error) = crate::state::system_notification()
                 .summary(&title)
                 .body(&body)

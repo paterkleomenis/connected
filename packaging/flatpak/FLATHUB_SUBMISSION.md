@@ -48,22 +48,20 @@ debugging is fine.
 
 ## When they ask about permissions
 
-`--filesystem=host` is the one that will get questions. The honest answer:
-this is a file transfer app, phones and other computers browse the folders
-I share through it and files I receive get saved wherever I pick — same
-reason a file manager wants host access. Transfers are p2p over QUIC,
-encrypted, no server in the middle.
+No `--filesystem=host`: only `--filesystem=xdg-download` for the default
+received-files and shared folder. Picking any other folder goes through the
+file chooser portal (rfd's `xdg-portal` backend), which grants document
+portal access to just that folder. Transfers are p2p over QUIC, encrypted,
+no server in the middle.
 
-`--socket=x11` with `--share=ipc`, and no `--socket=wayland`: clipboard
-sync goes through `arboard`, which on GNOME has no Wayland data-control
-protocol to use and needs the X11 clipboard. `--socket=fallback-x11` would
-leave no X11 socket on a Wayland session and break it there, so it has to
-be X11 alone (the reviewer's rule: either `x11` alone or `fallback-x11`
-with `wayland`). Flatpak then unsets `WAYLAND_DISPLAY`, so GPUI and
-`arboard` both use X11 through XWayland, and the compositor bridges the X11
-clipboard to Wayland. See `ClipboardCache` in `desktop/src/utils.rs`. The
-GitHub-release bundle keeps both sockets (native Wayland), since it is not
-reviewed by Flathub.
+`--socket=wayland` + `--socket=fallback-x11` with `--share=ipc`: UI renders
+natively on Wayland. On GNOME/Mutter, which has no clipboard data-control
+protocol, Flatpak hides X11 on Wayland, so clipboard sync uses the Clipboard
+portal via a persistent RemoteDesktop session (`desktop/src/portal_clipboard.rs`);
+`arboard` still handles X11 and compositors with data-control. Notifications
+use the Notification portal on Flatpak instead of
+`org.freedesktop.Notifications`. The GitHub-release bundle keeps
+`--filesystem=host` and self-updates, since it is not reviewed by Flathub.
 
 MPRIS: the app owns `org.mpris.MediaPlayer2.<app-id>` (since 3.6.1), which
 Flatpak grants by default, so no `own-name` is needed.
@@ -96,6 +94,11 @@ installs can still self-update.
 - 2026-11-25: closed by a reviewer for inactivity.
 - 2026-12-30: manifest switched to X11 only and bumped to 3.6.2; linter
   clean. Not resubmitted yet.
+- 2026-12-30: #11841 review — add Wayland (`wayland` + `fallback-x11`),
+  drop `--filesystem=host` for `xdg-download` + file chooser portal, use
+  Notification portal, use `${FLATPAK_ID}` in install commands, add
+  `x-checker-data`. Portal notification and clipboard code must be in a
+  new tag before the manifest source is bumped.
 
 ## Next releases
 
