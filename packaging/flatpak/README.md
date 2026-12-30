@@ -11,7 +11,8 @@ Manifests and metadata for the Flatpak packages.
   `.flatpak` bundles on GitHub releases (built by
   `.github/workflows/release.yml`, smoke-tested by `ci.yml`). Same as the
   Flathub one, except it keeps `--talk-name=org.freedesktop.Flatpak` for
-  in-app self-updates and builds the working tree instead of a tag.
+  in-app self-updates and `--socket=wayland` for native Wayland rendering,
+  and builds the working tree instead of a tag.
 - `cargo-sources.json` — vendored crates, shared by both manifests.
 - `io.github.paterkleomenis.Connected.{desktop,metainfo.xml,png}` — desktop
   entry, AppStream metainfo and 512×512 icon. These ship in the app source
@@ -26,13 +27,14 @@ Manifests and metadata for the Flatpak packages.
 - **Dependencies**: all crates (including the `single-instance` git dep)
   are vendored and checksum-pinned in `cargo-sources.json`, so
   `cargo build --offline --locked` runs without network.
-- **Wayland/X11**: `--socket=wayland` + `--socket=x11` (with `--share=ipc`).
-  Both are intentional: the app renders natively on Wayland, while
-  clipboard sync uses `arboard`, which tries the Wayland data-control protocol
-  first but falls back to the X11 clipboard; Mutter does not implement
-  data-control. `--socket=fallback-x11` would remove the X11 socket on Wayland
-  sessions, leaving that fallback with nowhere to go. Flathub's linter flags
-  the combination, so the Flathub submission needs an exception.
+- **X11 only**: the Flathub manifest exposes `--socket=x11` (with
+  `--share=ipc`) and no `--socket=wayland`. Clipboard sync relies on
+  `arboard`, which on GNOME has no Wayland data-control protocol and needs
+  the X11 clipboard; `fallback-x11` would remove the X11 socket on Wayland
+  sessions and break it. With X11 only, Flatpak unsets `WAYLAND_DISPLAY`,
+  so GPUI and `arboard` use X11 (through XWayland on Wayland sessions), and
+  the Flathub linter, which warns on `wayland` + `x11` together, is clean.
+  See `FLATHUB_SUBMISSION.md` for the review history.
 
 ## Regenerating cargo-sources.json
 
@@ -42,11 +44,9 @@ Whenever `Cargo.lock` changes, run the same script CI uses:
 bash scripts/regenerate-flatpak-cargo-sources.sh
 ```
 
-It fetches the generator from `master` and installs its dependencies, and needs
-`python3` (or `python`) plus network access. CI regenerates the file on every
-build, and a follow-up workflow commits the result back to the branch, so this
-is probably only needed to be ran manually before a release or a Flathub
-submission.
+It needs `python3` and network access. CI regenerates the file after every
+build and commits the result back to the branch, so this is rarely needed
+by hand.
 
 ## Building locally
 
@@ -79,14 +79,19 @@ flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
     manifest packaging/flatpak/io.github.paterkleomenis.Connected.yml
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
     appstream packaging/flatpak/io.github.paterkleomenis.Connected.metainfo.xml
+# After a build: also checks the installed desktop file, icons and more.
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+    builddir target/flatpak-build-dir
 ```
 
-No `errors` allowed. Submitting a manifest whose comments read like a
-prototype writeup also gets the PR closed without review — keep the
-manifest terse.
+No `errors` or `warnings` allowed. Keep the manifest terse and write it by
+hand: Flathub's Generative AI policy prohibits AI-generated or AI-assisted
+manifest content and AI-written submission PRs (see `FLATHUB_SUBMISSION.md`).
+The first submission was held up by its comments and by
+`finish-args-contains-both-x11-and-wayland`.
 
 ## Submission
 
 New apps go in as a PR against the `new-pr` branch of flathub/flathub —
 see `FLATHUB_SUBMISSION.md` in this directory for the current state and
-the review notes (permission justifications included in the PR body).
+the review notes.

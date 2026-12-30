@@ -9,9 +9,6 @@ command: connected-desktop
 finish-args:
   - --share=network
   - --share=ipc
-  # Clipboard sync needs X11: arboard falls back to X11 on compositors that
-  # do not implement the Wayland data-control protocol (e.g. Mutter).
-  - --socket=wayland
   - --socket=x11
   - --device=dri
   # File-transfer app: peers browse the sender's shared folders and received
@@ -41,6 +38,6 @@ modules:
     sources:
       - type: git
         url: https://github.com/paterkleomenis/connected.git
-        tag: 3.5.4
-        commit: 9e75d6f990cb5bfbe2db5b1cea075d69541a2a32
+        tag: 3.6.2
+        commit: 85e505e7c9b6aa43d6bcd98a2392874d12db94b3
       - cargo-sources.json
