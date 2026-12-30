@@ -271,7 +271,7 @@ mod imp {
             return Some(());
         }
         let handle = ConnectedTray {
-            window_visible: true,
+            window_visible: crate::ipc::window_is_visible(),
         }
         .spawn()
         .ok();

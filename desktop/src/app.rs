@@ -160,6 +160,35 @@ pub struct App {
     _tasks: Vec<Task<()>>,
 }
 
+/// Start the window-independent parts of the app (controller, tray and MPRIS)
+/// even when launched in the background without opening a window.
+pub fn initialize_runtime() {
+    state::send_action(AppAction::Init);
+    if state::get_media_enabled_setting() {
+        state::send_action(AppAction::ToggleMediaControl {
+            enabled: true,
+            notify: false,
+        });
+    }
+
+    crate::tray::spawn();
+
+    #[cfg(target_os = "linux")]
+    {
+        let (mpris_tx, mpris_rx) = std::sync::mpsc::channel();
+        if crate::mpris_server::init_mpris(mpris_tx) {
+            std::thread::Builder::new()
+                .name("mpris-bridge".into())
+                .spawn(move || {
+                    while let Ok(command) = mpris_rx.recv() {
+                        state::send_action(AppAction::ControlRemoteMedia(command));
+                    }
+                })
+                .ok();
+        }
+    }
+}
+
 impl App {
     pub fn new(window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         let theme_mode: ThemeMode = state::get_theme_mode_setting().into();
@@ -173,14 +202,6 @@ impl App {
         let pairing_mode = *state::get_pairing_mode_state().lock_or_recover();
         let discovery_active = state::is_discovery_active();
 
-        state::send_action(AppAction::Init);
-        if state::get_media_enabled_setting() {
-            state::send_action(AppAction::ToggleMediaControl {
-                enabled: true,
-                notify: false,
-            });
-        }
-
         let rename_input = cx.new(|cx| TextInput::new("Device name", cx));
         let clipboard_area_input = cx.new(|cx| {
             TextInput::new("Enter text to send...", cx)
@@ -191,22 +212,6 @@ impl App {
         let file_search_input = cx.new(|cx| TextInput::new("Search files", cx));
 
         ipc::set_window_alive(true);
-        crate::tray::spawn();
-
-        #[cfg(target_os = "linux")]
-        {
-            let (mpris_tx, mpris_rx) = std::sync::mpsc::channel();
-            if crate::mpris_server::init_mpris(mpris_tx) {
-                std::thread::Builder::new()
-                    .name("mpris-bridge".into())
-                    .spawn(move || {
-                        while let Ok(command) = mpris_rx.recv() {
-                            state::send_action(AppAction::ControlRemoteMedia(command));
-                        }
-                    })
-                    .ok();
-            }
-        }
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe(&rename_input, |this, _, event, cx| {

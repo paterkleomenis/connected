@@ -39,8 +39,8 @@ use components::input::{
     SelectDown, SelectLeft, SelectRight, SelectUp, Submit, Up,
 };
 use gpui::{
-    AppContext as _, Bounds, KeyBinding, QuitMode, TaskExt as _, TitlebarOptions,
-    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowOptions, actions, px, size,
+    AppContext as _, Bounds, KeyBinding, QuitMode, TitlebarOptions, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowOptions, actions, px, size,
 };
 #[cfg(target_os = "macos")]
 use gpui::{Menu, MenuItem, SystemMenuType};
@@ -127,7 +127,7 @@ fn main() {
     let launched_from_autostart = std::env::args().any(|arg| arg == autostart::AUTOSTART_ARG);
     let icon = app_icon();
 
-    build_application(&icon).run(move |cx| {
+    build_application(&icon, launched_from_autostart).run(move |cx| {
         theme::init(cx);
         #[cfg(target_os = "macos")]
         set_menus(cx);
@@ -192,7 +192,14 @@ fn main() {
             KeyBinding::new("enter", InsertNewline, Some("TextArea")),
         ]);
 
-        open_main_window(cx, &icon, !launched_from_autostart);
+        if launched_from_autostart {
+            tracing::info!("Launched from autostart; staying hidden in the background");
+            ipc::set_window_visible(false);
+        }
+        app::initialize_runtime();
+        if !launched_from_autostart {
+            open_main_window(cx, &icon);
+        }
 
         // App-level loop: it must outlive the window, since closing to the
         // tray drops everything spawned from the window view.
@@ -241,16 +248,30 @@ fn main() {
         })
         .detach();
 
-        cx.activate(true);
+        if !launched_from_autostart {
+            cx.activate(true);
+        }
     });
 }
 
 /// Build the desktop application and wire up the Dock reopen handler on macOS.
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-fn build_application(icon: &Option<Arc<image::RgbaImage>>) -> gpui::Application {
+fn build_application(
+    icon: &Option<Arc<image::RgbaImage>>,
+    launched_from_autostart: bool,
+) -> gpui::Application {
     let app = application()
         .with_assets(assets::Assets)
         .with_quit_mode(QuitMode::Explicit);
+
+    // On macOS an accessory policy must be set before the app finishes
+    // launching, otherwise the Dock icon appears briefly at login.
+    #[cfg(target_os = "macos")]
+    let app = if launched_from_autostart {
+        app.with_windowing(gpui::WindowingRequest::Headless)
+    } else {
+        app
+    };
 
     #[cfg(target_os = "macos")]
     {
@@ -267,9 +288,12 @@ fn build_application(icon: &Option<Arc<image::RgbaImage>>) -> gpui::Application 
 /// Bring the main window to the front, recreating it if the close-to-tray path
 /// removed it.
 fn reveal_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>) {
+    #[cfg(target_os = "macos")]
+    cx.set_activation_policy(gpui::ActivationPolicy::Regular);
+
     let windows = cx.windows();
     if windows.is_empty() {
-        open_main_window(cx, icon, true);
+        open_main_window(cx, icon);
         return;
     }
 
@@ -282,9 +306,9 @@ fn reveal_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>) 
     ipc::set_window_visible(true);
 }
 
-fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>, show: bool) {
-    tracing::info!("Opening main window (show={show})");
-    ipc::set_window_visible(show);
+fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>) {
+    tracing::info!("Opening main window");
+    ipc::set_window_visible(true);
     let bounds = Bounds::centered(None, size(px(1100.0), px(700.0)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -298,7 +322,7 @@ fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>, sh
         }),
         #[cfg(target_os = "linux")]
         app_id: Some(utils::app_id().to_string()),
-        show,
+        show: true,
         icon: icon.clone(),
         ..Default::default()
     };
@@ -307,20 +331,16 @@ fn open_main_window(cx: &mut gpui::App, icon: &Option<Arc<image::RgbaImage>>, sh
 
     // Showing a window doesn't always focus it; `App::activate` is a no-op on
     // Windows, so ask the window itself to come forward too.
-    if show {
-        cx.spawn(async move |cx| match open.await {
-            Ok(handle) => {
-                cx.update(|cx| cx.activate(true));
-                let _ = cx.update_window(gpui::AnyWindowHandle::from(handle), |_, window, _| {
-                    window.activate_window();
-                });
-            }
-            Err(error) => tracing::error!("failed to open main window: {error:?}"),
-        })
-        .detach();
-    } else {
-        open.detach_and_log_err(cx);
-    }
+    cx.spawn(async move |cx| match open.await {
+        Ok(handle) => {
+            cx.update(|cx| cx.activate(true));
+            let _ = cx.update_window(gpui::AnyWindowHandle::from(handle), |_, window, _| {
+                window.activate_window();
+            });
+        }
+        Err(error) => tracing::error!("failed to open main window: {error:?}"),
+    })
+    .detach();
 }
 
 fn background_appearance() -> WindowBackgroundAppearance {
