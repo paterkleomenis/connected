@@ -46,6 +46,13 @@ fileprivate extension ForeignBytes {
             data: rawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
         )
     }
+
+    init(mutableRawBufferPointer: UnsafeMutableRawBufferPointer) {
+        self.init(
+            len: Int32(mutableRawBufferPointer.count),
+            data: mutableRawBufferPointer.baseAddress?.assumingMemoryBound(to: UInt8.self)
+        )
+    }
 }
 
 // Converter for `&[u8]` / `[ByRef] bytes` arguments.
@@ -84,6 +91,21 @@ fileprivate enum FfiConverterByRefBytes: FfiConverter {
 
     static func write(_ value: Data, into buf: inout [UInt8]) {
         fatalError("ByRef bytes cannot be written to a buffer: zero-copy &[u8] is only supported in argument position, not nested in records/options/etc.")
+    }
+}
+
+// Converter for `&mut [u8]` / `[ByMutRef] bytes` arguments.
+//
+// Zero-copy and foreign -> Rust only, like `FfiConverterByRefBytes`, but the
+// buffer is writable: Rust's writes through the pointer land directly in the
+// caller's `Data`. The scope-bound `lower(_:_body:)` takes the `Data` `inout`
+// and runs the full FFI call inside `withUnsafeMutableBytes`, whose pointer is
+// only valid for the closure's duration.
+fileprivate enum FfiConverterByMutRefBytes {
+    static func lower<R>(_ value: inout Data, _ body: (ForeignBytes) throws -> R) rethrows -> R {
+        return try value.withUnsafeMutableBytes { rawBuf in
+            try body(ForeignBytes(mutableRawBufferPointer: rawBuf))
+        }
     }
 }
 
@@ -698,7 +720,7 @@ public func FfiConverterTypeDiscoveredDevice_lift(_ buf: RustBuffer) throws -> D
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeDiscoveredDevice_lower(_ value: DiscoveredDevice) -> RustBuffer {
+@Sendable public func FfiConverterTypeDiscoveredDevice_lower(_ value: DiscoveredDevice) -> RustBuffer {
     return FfiConverterTypeDiscoveredDevice.lower(value)
 }
 
@@ -764,7 +786,7 @@ public func FfiConverterTypeFfiActiveCall_lift(_ buf: RustBuffer) throws -> FfiA
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiActiveCall_lower(_ value: FfiActiveCall) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiActiveCall_lower(_ value: FfiActiveCall) -> RustBuffer {
     return FfiConverterTypeFfiActiveCall.lower(value)
 }
 
@@ -838,7 +860,7 @@ public func FfiConverterTypeFfiCallLogEntry_lift(_ buf: RustBuffer) throws -> Ff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiCallLogEntry_lower(_ value: FfiCallLogEntry) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiCallLogEntry_lower(_ value: FfiCallLogEntry) -> RustBuffer {
     return FfiConverterTypeFfiCallLogEntry.lower(value)
 }
 
@@ -908,7 +930,7 @@ public func FfiConverterTypeFfiContact_lift(_ buf: RustBuffer) throws -> FfiCont
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiContact_lower(_ value: FfiContact) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiContact_lower(_ value: FfiContact) -> RustBuffer {
     return FfiConverterTypeFfiContact.lower(value)
 }
 
@@ -978,7 +1000,7 @@ public func FfiConverterTypeFfiConversation_lift(_ buf: RustBuffer) throws -> Ff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiConversation_lower(_ value: FfiConversation) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiConversation_lower(_ value: FfiConversation) -> RustBuffer {
     return FfiConverterTypeFfiConversation.lower(value)
 }
 
@@ -1044,7 +1066,7 @@ public func FfiConverterTypeFfiFsEntry_lift(_ buf: RustBuffer) throws -> FfiFsEn
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiFsEntry_lower(_ value: FfiFsEntry) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiFsEntry_lower(_ value: FfiFsEntry) -> RustBuffer {
     return FfiConverterTypeFfiFsEntry.lower(value)
 }
 
@@ -1112,7 +1134,7 @@ public func FfiConverterTypeFfiMmsAttachment_lift(_ buf: RustBuffer) throws -> F
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiMmsAttachment_lower(_ value: FfiMmsAttachment) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiMmsAttachment_lower(_ value: FfiMmsAttachment) -> RustBuffer {
     return FfiConverterTypeFfiMmsAttachment.lower(value)
 }
 
@@ -1166,7 +1188,7 @@ public func FfiConverterTypeFfiPhoneNumber_lift(_ buf: RustBuffer) throws -> Ffi
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiPhoneNumber_lower(_ value: FfiPhoneNumber) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiPhoneNumber_lower(_ value: FfiPhoneNumber) -> RustBuffer {
     return FfiConverterTypeFfiPhoneNumber.lower(value)
 }
 
@@ -1252,7 +1274,7 @@ public func FfiConverterTypeFfiSmsMessage_lift(_ buf: RustBuffer) throws -> FfiS
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiSmsMessage_lower(_ value: FfiSmsMessage) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiSmsMessage_lower(_ value: FfiSmsMessage) -> RustBuffer {
     return FfiConverterTypeFfiSmsMessage.lower(value)
 }
 
@@ -1314,7 +1336,7 @@ public func FfiConverterTypeMediaState_lift(_ buf: RustBuffer) throws -> MediaSt
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeMediaState_lower(_ value: MediaState) -> RustBuffer {
+@Sendable public func FfiConverterTypeMediaState_lower(_ value: MediaState) -> RustBuffer {
     return FfiConverterTypeMediaState.lower(value)
 }
 
@@ -1372,7 +1394,7 @@ public func FfiConverterTypeTrustedPeer_lift(_ buf: RustBuffer) throws -> Truste
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeTrustedPeer_lower(_ value: TrustedPeer) -> RustBuffer {
+@Sendable public func FfiConverterTypeTrustedPeer_lower(_ value: TrustedPeer) -> RustBuffer {
     return FfiConverterTypeTrustedPeer.lower(value)
 }
 
@@ -1438,7 +1460,7 @@ public func FfiConverterTypeUpdateInfo_lift(_ buf: RustBuffer) throws -> UpdateI
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeUpdateInfo_lower(_ value: UpdateInfo) -> RustBuffer {
+@Sendable public func FfiConverterTypeUpdateInfo_lower(_ value: UpdateInfo) -> RustBuffer {
     return FfiConverterTypeUpdateInfo.lower(value)
 }
 
@@ -1524,7 +1546,7 @@ public func FfiConverterTypeActiveCallState_lift(_ buf: RustBuffer) throws -> Ac
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeActiveCallState_lower(_ value: ActiveCallState) -> RustBuffer {
+@Sendable public func FfiConverterTypeActiveCallState_lower(_ value: ActiveCallState) -> RustBuffer {
     return FfiConverterTypeActiveCallState.lower(value)
 }
 
@@ -1635,7 +1657,7 @@ public func FfiConverterTypeCallAction_lift(_ buf: RustBuffer) throws -> CallAct
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeCallAction_lower(_ value: CallAction) -> RustBuffer {
+@Sendable public func FfiConverterTypeCallAction_lower(_ value: CallAction) -> RustBuffer {
     return FfiConverterTypeCallAction.lower(value)
 }
 
@@ -1729,7 +1751,7 @@ public func FfiConverterTypeCallType_lift(_ buf: RustBuffer) throws -> CallType 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeCallType_lower(_ value: CallType) -> RustBuffer {
+@Sendable public func FfiConverterTypeCallType_lower(_ value: CallType) -> RustBuffer {
     return FfiConverterTypeCallType.lower(value)
 }
 
@@ -1851,7 +1873,7 @@ public func FfiConverterTypeConnectedFfiError_lift(_ buf: RustBuffer) throws -> 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeConnectedFfiError_lower(_ value: ConnectedFfiError) -> RustBuffer {
+@Sendable public func FfiConverterTypeConnectedFfiError_lower(_ value: ConnectedFfiError) -> RustBuffer {
     return FfiConverterTypeConnectedFfiError.lower(value)
 }
 
@@ -1944,7 +1966,7 @@ public func FfiConverterTypeDeviceType_lift(_ buf: RustBuffer) throws -> DeviceT
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeDeviceType_lower(_ value: DeviceType) -> RustBuffer {
+@Sendable public func FfiConverterTypeDeviceType_lower(_ value: DeviceType) -> RustBuffer {
     return FfiConverterTypeDeviceType.lower(value)
 }
 
@@ -2024,7 +2046,7 @@ public func FfiConverterTypeFfiFsEntryType_lift(_ buf: RustBuffer) throws -> Ffi
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFfiFsEntryType_lower(_ value: FfiFsEntryType) -> RustBuffer {
+@Sendable public func FfiConverterTypeFfiFsEntryType_lower(_ value: FfiFsEntryType) -> RustBuffer {
     return FfiConverterTypeFfiFsEntryType.lower(value)
 }
 
@@ -2100,7 +2122,7 @@ public func FfiConverterTypeFilesystemError_lift(_ buf: RustBuffer) throws -> Fi
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeFilesystemError_lower(_ value: FilesystemError) -> RustBuffer {
+@Sendable public func FfiConverterTypeFilesystemError_lower(_ value: FilesystemError) -> RustBuffer {
     return FfiConverterTypeFilesystemError.lower(value)
 }
 
@@ -2214,7 +2236,7 @@ public func FfiConverterTypeMediaCommand_lift(_ buf: RustBuffer) throws -> Media
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeMediaCommand_lower(_ value: MediaCommand) -> RustBuffer {
+@Sendable public func FfiConverterTypeMediaCommand_lower(_ value: MediaCommand) -> RustBuffer {
     return FfiConverterTypeMediaCommand.lower(value)
 }
 
@@ -2301,7 +2323,7 @@ public func FfiConverterTypePhoneNumberType_lift(_ buf: RustBuffer) throws -> Ph
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypePhoneNumberType_lower(_ value: PhoneNumberType) -> RustBuffer {
+@Sendable public func FfiConverterTypePhoneNumberType_lower(_ value: PhoneNumberType) -> RustBuffer {
     return FfiConverterTypePhoneNumberType.lower(value)
 }
 
@@ -2384,7 +2406,7 @@ public func FfiConverterTypeRemoteCommand_lift(_ buf: RustBuffer) throws -> Remo
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeRemoteCommand_lower(_ value: RemoteCommand) -> RustBuffer {
+@Sendable public func FfiConverterTypeRemoteCommand_lower(_ value: RemoteCommand) -> RustBuffer {
     return FfiConverterTypeRemoteCommand.lower(value)
 }
 
@@ -2505,7 +2527,7 @@ public func FfiConverterTypeRemoteInputEvent_lift(_ buf: RustBuffer) throws -> R
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeRemoteInputEvent_lower(_ value: RemoteInputEvent) -> RustBuffer {
+@Sendable public func FfiConverterTypeRemoteInputEvent_lower(_ value: RemoteInputEvent) -> RustBuffer {
     return FfiConverterTypeRemoteInputEvent.lower(value)
 }
 
@@ -2592,7 +2614,7 @@ public func FfiConverterTypeSmsStatus_lift(_ buf: RustBuffer) throws -> SmsStatu
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterTypeSmsStatus_lower(_ value: SmsStatus) -> RustBuffer {
+@Sendable public func FfiConverterTypeSmsStatus_lower(_ value: SmsStatus) -> RustBuffer {
     return FfiConverterTypeSmsStatus.lower(value)
 }
 
@@ -2646,7 +2668,9 @@ fileprivate struct UniffiCallbackInterfaceBrowserDownloadCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let currentFile = currentFile
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceBrowserDownloadCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -2672,7 +2696,8 @@ fileprivate struct UniffiCallbackInterfaceBrowserDownloadCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceBrowserDownloadCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -2696,7 +2721,9 @@ fileprivate struct UniffiCallbackInterfaceBrowserDownloadCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let errorMsg = errorMsg
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceBrowserDownloadCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -2789,7 +2816,7 @@ public func FfiConverterCallbackInterfaceBrowserDownloadCallback_lift(_ handle: 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceBrowserDownloadCallback_lower(_ v: BrowserDownloadCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceBrowserDownloadCallback_lower(_ v: BrowserDownloadCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceBrowserDownloadCallback.lower(v)
 }
 
@@ -2834,7 +2861,10 @@ fileprivate struct UniffiCallbackInterfaceClipboardCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let text = text
+            nonisolated(unsafe) let fromDevice = fromDevice
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceClipboardCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -2860,7 +2890,9 @@ fileprivate struct UniffiCallbackInterfaceClipboardCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let errorMsg = errorMsg
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceClipboardCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -2954,7 +2986,7 @@ public func FfiConverterCallbackInterfaceClipboardCallback_lift(_ handle: UInt64
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceClipboardCallback_lower(_ v: ClipboardCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceClipboardCallback_lower(_ v: ClipboardCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceClipboardCallback.lower(v)
 }
 
@@ -3000,7 +3032,9 @@ fileprivate struct UniffiCallbackInterfaceDiscoveryCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let device = device
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceDiscoveryCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3024,7 +3058,9 @@ fileprivate struct UniffiCallbackInterfaceDiscoveryCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let deviceId = deviceId
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceDiscoveryCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3048,7 +3084,9 @@ fileprivate struct UniffiCallbackInterfaceDiscoveryCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let errorMsg = errorMsg
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceDiscoveryCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3141,7 +3179,7 @@ public func FfiConverterCallbackInterfaceDiscoveryCallback_lift(_ handle: UInt64
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceDiscoveryCallback_lower(_ v: DiscoveryCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceDiscoveryCallback_lower(_ v: DiscoveryCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceDiscoveryCallback.lower(v)
 }
 
@@ -3197,7 +3235,12 @@ fileprivate struct UniffiCallbackInterfaceFileTransferCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let transferId = transferId
+            nonisolated(unsafe) let filename = filename
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let fromFingerprint = fromFingerprint
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFileTransferCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3228,7 +3271,10 @@ fileprivate struct UniffiCallbackInterfaceFileTransferCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let transferId = transferId
+            nonisolated(unsafe) let filename = filename
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFileTransferCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3257,7 +3303,9 @@ fileprivate struct UniffiCallbackInterfaceFileTransferCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let transferId = transferId
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFileTransferCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3285,7 +3333,10 @@ fileprivate struct UniffiCallbackInterfaceFileTransferCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let transferId = transferId
+            nonisolated(unsafe) let filename = filename
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFileTransferCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3312,7 +3363,10 @@ fileprivate struct UniffiCallbackInterfaceFileTransferCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let transferId = transferId
+            nonisolated(unsafe) let errorMsg = errorMsg
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFileTransferCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3337,7 +3391,9 @@ fileprivate struct UniffiCallbackInterfaceFileTransferCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let transferId = transferId
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFileTransferCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3430,7 +3486,7 @@ public func FfiConverterCallbackInterfaceFileTransferCallback_lift(_ handle: UIn
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceFileTransferCallback_lower(_ v: FileTransferCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceFileTransferCallback_lower(_ v: FileTransferCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceFileTransferCallback.lower(v)
 }
 
@@ -3480,7 +3536,9 @@ fileprivate struct UniffiCallbackInterfaceFilesystemProviderCallback {
             uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let path = path
+
+            let makeCall: @Sendable () throws -> [FfiFsEntry] = {
                 () throws -> [FfiFsEntry] in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFilesystemProviderCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3507,7 +3565,9 @@ fileprivate struct UniffiCallbackInterfaceFilesystemProviderCallback {
             uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let path = path
+
+            let makeCall: @Sendable () throws -> Data = {
                 () throws -> Data in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFilesystemProviderCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3536,7 +3596,10 @@ fileprivate struct UniffiCallbackInterfaceFilesystemProviderCallback {
             uniffiOutReturn: UnsafeMutablePointer<UInt64>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let path = path
+            nonisolated(unsafe) let data = data
+
+            let makeCall: @Sendable () throws -> UInt64 = {
                 () throws -> UInt64 in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFilesystemProviderCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3563,7 +3626,9 @@ fileprivate struct UniffiCallbackInterfaceFilesystemProviderCallback {
             uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let path = path
+
+            let makeCall: @Sendable () throws -> FfiFsEntry = {
                 () throws -> FfiFsEntry in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFilesystemProviderCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3588,7 +3653,9 @@ fileprivate struct UniffiCallbackInterfaceFilesystemProviderCallback {
             uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let path = path
+
+            let makeCall: @Sendable () throws -> Data = {
                 () throws -> Data in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceFilesystemProviderCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3682,7 +3749,7 @@ public func FfiConverterCallbackInterfaceFilesystemProviderCallback_lift(_ handl
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceFilesystemProviderCallback_lower(_ v: FilesystemProviderCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceFilesystemProviderCallback_lower(_ v: FilesystemProviderCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceFilesystemProviderCallback.lower(v)
 }
 
@@ -3727,7 +3794,10 @@ fileprivate struct UniffiCallbackInterfaceMediaControlCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let command = command
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceMediaControlCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3753,7 +3823,10 @@ fileprivate struct UniffiCallbackInterfaceMediaControlCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let state = state
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceMediaControlCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3847,7 +3920,7 @@ public func FfiConverterCallbackInterfaceMediaControlCallback_lift(_ handle: UIn
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceMediaControlCallback_lower(_ v: MediaControlCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceMediaControlCallback_lower(_ v: MediaControlCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceMediaControlCallback.lower(v)
 }
 
@@ -3901,7 +3974,11 @@ fileprivate struct UniffiCallbackInterfacePairingCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let deviceName = deviceName
+            nonisolated(unsafe) let fingerprint = fingerprint
+            nonisolated(unsafe) let deviceId = deviceId
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfacePairingCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3930,7 +4007,12 @@ fileprivate struct UniffiCallbackInterfacePairingCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let deviceName = deviceName
+            nonisolated(unsafe) let deviceId = deviceId
+            nonisolated(unsafe) let reason = reason
+            nonisolated(unsafe) let fingerprint = fingerprint
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfacePairingCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -3957,7 +4039,8 @@ fileprivate struct UniffiCallbackInterfacePairingCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfacePairingCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4050,7 +4133,7 @@ public func FfiConverterCallbackInterfacePairingCallback_lift(_ handle: UInt64) 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfacePairingCallback_lower(_ v: PairingCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfacePairingCallback_lower(_ v: PairingCallback) -> UInt64 {
     return FfiConverterCallbackInterfacePairingCallback.lower(v)
 }
 
@@ -4096,7 +4179,10 @@ fileprivate struct UniffiCallbackInterfaceRemoteCommandsCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let command = command
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceRemoteCommandsCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4190,7 +4276,7 @@ public func FfiConverterCallbackInterfaceRemoteCommandsCallback_lift(_ handle: U
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceRemoteCommandsCallback_lower(_ v: RemoteCommandsCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceRemoteCommandsCallback_lower(_ v: RemoteCommandsCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceRemoteCommandsCallback.lower(v)
 }
 
@@ -4302,7 +4388,10 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let fromIp = fromIp
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4329,7 +4418,10 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let contacts = contacts
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4356,7 +4448,10 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let fromIp = fromIp
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4383,7 +4478,10 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let conversations = conversations
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4412,7 +4510,11 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let fromIp = fromIp
+            nonisolated(unsafe) let threadId = threadId
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4442,7 +4544,11 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let threadId = threadId
+            nonisolated(unsafe) let messages = messages
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4472,7 +4578,12 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let fromIp = fromIp
+            nonisolated(unsafe) let to = to
+            nonisolated(unsafe) let body = body
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4502,7 +4613,10 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let messageId = messageId
+            nonisolated(unsafe) let error = error
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4529,7 +4643,10 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let message = message
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4557,7 +4674,10 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let fromIp = fromIp
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4585,7 +4705,10 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let entries = entries
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4613,7 +4736,11 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let fromIp = fromIp
+            nonisolated(unsafe) let number = number
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4643,7 +4770,11 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let fromIp = fromIp
+            nonisolated(unsafe) let action = action
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4671,7 +4802,10 @@ fileprivate struct UniffiCallbackInterfaceTelephonyCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let fromDevice = fromDevice
+            nonisolated(unsafe) let call = call
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceTelephonyCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4765,7 +4899,7 @@ public func FfiConverterCallbackInterfaceTelephonyCallback_lift(_ handle: UInt64
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceTelephonyCallback_lower(_ v: TelephonyCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceTelephonyCallback_lower(_ v: TelephonyCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceTelephonyCallback.lower(v)
 }
 
@@ -4809,7 +4943,11 @@ fileprivate struct UniffiCallbackInterfaceUnpairCallback {
             uniffiOutReturn: UnsafeMutableRawPointer,
             uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
         ) in
-            let makeCall = {
+            nonisolated(unsafe) let deviceId = deviceId
+            nonisolated(unsafe) let deviceName = deviceName
+            nonisolated(unsafe) let reason = reason
+
+            let makeCall: @Sendable () throws -> () = {
                 () throws -> () in
                 guard let uniffiObj = try? FfiConverterCallbackInterfaceUnpairCallback.handleMap.get(handle: uniffiHandle) else {
                     throw UniffiInternalError.unexpectedStaleHandle
@@ -4904,7 +5042,7 @@ public func FfiConverterCallbackInterfaceUnpairCallback_lift(_ handle: UInt64) t
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
-public func FfiConverterCallbackInterfaceUnpairCallback_lower(_ v: UnpairCallback) -> UInt64 {
+@Sendable public func FfiConverterCallbackInterfaceUnpairCallback_lower(_ v: UnpairCallback) -> UInt64 {
     return FfiConverterCallbackInterfaceUnpairCallback.lower(v)
 }
 
@@ -5897,343 +6035,343 @@ private enum InitializationResult {
 // the code inside is only computed once.
 private let initializationResult: InitializationResult = {
     // Get the bindings contract version from our ComponentInterface
-    let bindings_contract_version = 30
+    let bindings_contract_version = 33
     // Get the scaffolding contract version by calling the into the dylib
     let scaffolding_contract_version = ffi_connected_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_accept_file_transfer() != 11230) {
+    if (uniffi_connected_ffi_checksum_func_accept_file_transfer() != 55857) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_cancel_file_transfer() != 36233) {
+    if (uniffi_connected_ffi_checksum_func_cancel_file_transfer() != 24974) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_cancel_incoming_file_transfer() != 44) {
+    if (uniffi_connected_ffi_checksum_func_cancel_incoming_file_transfer() != 20167) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_cancel_pairing_fingerprint() != 16369) {
+    if (uniffi_connected_ffi_checksum_func_cancel_pairing_fingerprint() != 57411) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_cancel_pairing_request() != 56953) {
+    if (uniffi_connected_ffi_checksum_func_cancel_pairing_request() != 20630) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_check_for_updates() != 42057) {
+    if (uniffi_connected_ffi_checksum_func_check_for_updates() != 16568) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_clear_discovered_devices() != 12723) {
+    if (uniffi_connected_ffi_checksum_func_clear_discovered_devices() != 33428) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_get_discovered_devices() != 379) {
+    if (uniffi_connected_ffi_checksum_func_get_discovered_devices() != 35423) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_get_download_directory() != 1028) {
+    if (uniffi_connected_ffi_checksum_func_get_download_directory() != 19518) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_get_local_device() != 1156) {
+    if (uniffi_connected_ffi_checksum_func_get_local_device() != 27630) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_get_local_fingerprint() != 60116) {
+    if (uniffi_connected_ffi_checksum_func_get_local_fingerprint() != 46740) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_get_trusted_peers() != 33594) {
+    if (uniffi_connected_ffi_checksum_func_get_trusted_peers() != 24190) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_initialize() != 12119) {
+    if (uniffi_connected_ffi_checksum_func_initialize() != 53266) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_initialize_with_ip() != 41517) {
+    if (uniffi_connected_ffi_checksum_func_initialize_with_ip() != 1489) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_initiate_call() != 45396) {
+    if (uniffi_connected_ffi_checksum_func_initiate_call() != 40732) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_inject_aware_socket() != 24265) {
+    if (uniffi_connected_ffi_checksum_func_inject_aware_socket() != 58960) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_inject_proximity_device() != 34782) {
+    if (uniffi_connected_ffi_checksum_func_inject_proximity_device() != 48578) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_is_device_trusted() != 64010) {
+    if (uniffi_connected_ffi_checksum_func_is_device_trusted() != 56538) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_is_remote_input_active() != 2480) {
+    if (uniffi_connected_ffi_checksum_func_is_remote_input_active() != 49477) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_notify_new_sms() != 62779) {
+    if (uniffi_connected_ffi_checksum_func_notify_new_sms() != 55094) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_pair_device() != 33436) {
+    if (uniffi_connected_ffi_checksum_func_pair_device() != 51997) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_refresh_discovery() != 2991) {
+    if (uniffi_connected_ffi_checksum_func_refresh_discovery() != 25982) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_register_clipboard_receiver() != 64497) {
+    if (uniffi_connected_ffi_checksum_func_register_clipboard_receiver() != 26878) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_register_filesystem_provider() != 34012) {
+    if (uniffi_connected_ffi_checksum_func_register_filesystem_provider() != 11609) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_register_media_control_callback() != 56022) {
+    if (uniffi_connected_ffi_checksum_func_register_media_control_callback() != 9021) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_register_pairing_callback() != 40465) {
+    if (uniffi_connected_ffi_checksum_func_register_pairing_callback() != 21712) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_register_remote_commands_callback() != 54263) {
+    if (uniffi_connected_ffi_checksum_func_register_remote_commands_callback() != 3322) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_register_telephony_callback() != 18280) {
+    if (uniffi_connected_ffi_checksum_func_register_telephony_callback() != 44705) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_register_transfer_callback() != 21949) {
+    if (uniffi_connected_ffi_checksum_func_register_transfer_callback() != 40105) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_register_unpair_callback() != 38700) {
+    if (uniffi_connected_ffi_checksum_func_register_unpair_callback() != 4851) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_reject_file_transfer() != 27789) {
+    if (uniffi_connected_ffi_checksum_func_reject_file_transfer() != 32335) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_reject_pairing() != 64642) {
+    if (uniffi_connected_ffi_checksum_func_reject_pairing() != 3984) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_reject_pairing_fingerprint() != 52874) {
+    if (uniffi_connected_ffi_checksum_func_reject_pairing_fingerprint() != 47589) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_rename_local_device() != 1396) {
+    if (uniffi_connected_ffi_checksum_func_rename_local_device() != 41004) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_request_call_log() != 33461) {
+    if (uniffi_connected_ffi_checksum_func_request_call_log() != 54977) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_request_contacts_sync() != 17394) {
+    if (uniffi_connected_ffi_checksum_func_request_contacts_sync() != 37481) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_request_conversations_sync() != 16437) {
+    if (uniffi_connected_ffi_checksum_func_request_conversations_sync() != 27751) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_request_download_file() != 49873) {
+    if (uniffi_connected_ffi_checksum_func_request_download_file() != 13722) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_request_download_file_with_progress() != 27554) {
+    if (uniffi_connected_ffi_checksum_func_request_download_file_with_progress() != 1447) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_request_download_folder() != 8141) {
+    if (uniffi_connected_ffi_checksum_func_request_download_folder() != 61652) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_request_get_thumbnail() != 55683) {
+    if (uniffi_connected_ffi_checksum_func_request_get_thumbnail() != 60553) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_request_list_dir() != 37361) {
+    if (uniffi_connected_ffi_checksum_func_request_list_dir() != 59327) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_request_messages() != 10841) {
+    if (uniffi_connected_ffi_checksum_func_request_messages() != 35493) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_active_call_update() != 45091) {
+    if (uniffi_connected_ffi_checksum_func_send_active_call_update() != 28571) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_call_action() != 41383) {
+    if (uniffi_connected_ffi_checksum_func_send_call_action() != 29333) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_call_log() != 47155) {
+    if (uniffi_connected_ffi_checksum_func_send_call_log() != 62197) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_clipboard() != 45899) {
+    if (uniffi_connected_ffi_checksum_func_send_clipboard() != 3071) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_contacts() != 5753) {
+    if (uniffi_connected_ffi_checksum_func_send_contacts() != 23407) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_conversations() != 39244) {
+    if (uniffi_connected_ffi_checksum_func_send_conversations() != 63888) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_file() != 594) {
+    if (uniffi_connected_ffi_checksum_func_send_file() != 10304) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_media_command() != 34247) {
+    if (uniffi_connected_ffi_checksum_func_send_media_command() != 30857) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_media_state() != 10990) {
+    if (uniffi_connected_ffi_checksum_func_send_media_state() != 17647) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_messages() != 19900) {
+    if (uniffi_connected_ffi_checksum_func_send_messages() != 44597) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_open_url() != 41627) {
+    if (uniffi_connected_ffi_checksum_func_send_open_url() != 27048) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_remote_command() != 11860) {
+    if (uniffi_connected_ffi_checksum_func_send_remote_command() != 29668) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_remote_input() != 31735) {
+    if (uniffi_connected_ffi_checksum_func_send_remote_input() != 53205) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_sms() != 53876) {
+    if (uniffi_connected_ffi_checksum_func_send_sms() != 32080) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_sms_send_result() != 41852) {
+    if (uniffi_connected_ffi_checksum_func_send_sms_send_result() != 13270) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_send_trust_confirmation() != 51676) {
+    if (uniffi_connected_ffi_checksum_func_send_trust_confirmation() != 22596) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_set_download_directory() != 57851) {
+    if (uniffi_connected_ffi_checksum_func_set_download_directory() != 21725) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_set_ios_paths() != 50722) {
+    if (uniffi_connected_ffi_checksum_func_set_ios_paths() != 42037) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_set_pairing_mode() != 52520) {
+    if (uniffi_connected_ffi_checksum_func_set_pairing_mode() != 26999) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_set_pairing_mode_persistent() != 27138) {
+    if (uniffi_connected_ffi_checksum_func_set_pairing_mode_persistent() != 27591) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_shutdown() != 56564) {
+    if (uniffi_connected_ffi_checksum_func_shutdown() != 4848) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_start_discovery() != 11305) {
+    if (uniffi_connected_ffi_checksum_func_start_discovery() != 34926) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_start_remote_input() != 45022) {
+    if (uniffi_connected_ffi_checksum_func_start_remote_input() != 22697) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_stop_discovery() != 22037) {
+    if (uniffi_connected_ffi_checksum_func_stop_discovery() != 24937) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_stop_remote_input() != 40658) {
+    if (uniffi_connected_ffi_checksum_func_stop_remote_input() != 18387) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_trust_device() != 36048) {
+    if (uniffi_connected_ffi_checksum_func_trust_device() != 3039) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_unpair_device() != 60852) {
+    if (uniffi_connected_ffi_checksum_func_unpair_device() != 55482) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_func_unpair_device_by_id() != 15667) {
+    if (uniffi_connected_ffi_checksum_func_unpair_device_by_id() != 38781) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_browserdownloadcallback_on_download_progress() != 52403) {
+    if (uniffi_connected_ffi_checksum_method_browserdownloadcallback_on_download_progress() != 61892) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_browserdownloadcallback_on_download_completed() != 50621) {
+    if (uniffi_connected_ffi_checksum_method_browserdownloadcallback_on_download_completed() != 23034) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_browserdownloadcallback_on_download_failed() != 7823) {
+    if (uniffi_connected_ffi_checksum_method_browserdownloadcallback_on_download_failed() != 39811) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_clipboardcallback_on_clipboard_received() != 17666) {
+    if (uniffi_connected_ffi_checksum_method_clipboardcallback_on_clipboard_received() != 11156) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_clipboardcallback_on_clipboard_sent() != 10186) {
+    if (uniffi_connected_ffi_checksum_method_clipboardcallback_on_clipboard_sent() != 41407) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_discoverycallback_on_device_found() != 16536) {
+    if (uniffi_connected_ffi_checksum_method_discoverycallback_on_device_found() != 10523) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_discoverycallback_on_device_lost() != 28909) {
+    if (uniffi_connected_ffi_checksum_method_discoverycallback_on_device_lost() != 8292) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_discoverycallback_on_error() != 51612) {
+    if (uniffi_connected_ffi_checksum_method_discoverycallback_on_error() != 44643) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_request() != 21571) {
+    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_request() != 55218) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_starting() != 1796) {
+    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_starting() != 60144) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_progress() != 15077) {
+    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_progress() != 38204) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_completed() != 27629) {
+    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_completed() != 34672) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_failed() != 59176) {
+    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_failed() != 20439) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_cancelled() != 17773) {
+    if (uniffi_connected_ffi_checksum_method_filetransfercallback_on_transfer_cancelled() != 15617) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_list_dir() != 55439) {
+    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_list_dir() != 60665) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_read_file() != 2066) {
+    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_read_file() != 39304) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_write_file() != 39836) {
+    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_write_file() != 11457) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_get_metadata() != 61501) {
+    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_get_metadata() != 58143) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_get_thumbnail() != 44464) {
+    if (uniffi_connected_ffi_checksum_method_filesystemprovidercallback_get_thumbnail() != 28016) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_mediacontrolcallback_on_media_command() != 44102) {
+    if (uniffi_connected_ffi_checksum_method_mediacontrolcallback_on_media_command() != 14865) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_mediacontrolcallback_on_media_state_update() != 21114) {
+    if (uniffi_connected_ffi_checksum_method_mediacontrolcallback_on_media_state_update() != 5589) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_pairingcallback_on_pairing_request() != 3950) {
+    if (uniffi_connected_ffi_checksum_method_pairingcallback_on_pairing_request() != 33396) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_pairingcallback_on_pairing_rejected() != 15859) {
+    if (uniffi_connected_ffi_checksum_method_pairingcallback_on_pairing_rejected() != 42200) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_pairingcallback_on_pairing_mode_changed() != 1382) {
+    if (uniffi_connected_ffi_checksum_method_pairingcallback_on_pairing_mode_changed() != 63052) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_remotecommandscallback_on_remote_command() != 58759) {
+    if (uniffi_connected_ffi_checksum_method_remotecommandscallback_on_remote_command() != 25436) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_contacts_sync_request() != 35760) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_contacts_sync_request() != 64711) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_contacts_received() != 37852) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_contacts_received() != 27547) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_conversations_sync_request() != 59900) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_conversations_sync_request() != 13041) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_conversations_received() != 55045) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_conversations_received() != 48245) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_messages_request() != 2858) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_messages_request() != 15266) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_messages_received() != 11801) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_messages_received() != 37447) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_send_sms_request() != 2412) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_send_sms_request() != 27600) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_sms_send_result() != 63379) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_sms_send_result() != 61528) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_new_sms() != 43225) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_new_sms() != 14354) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_call_log_request() != 56635) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_call_log_request() != 7208) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_call_log_received() != 5083) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_call_log_received() != 21468) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_initiate_call_request() != 54738) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_initiate_call_request() != 65517) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_call_action_request() != 4437) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_call_action_request() != 37226) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_active_call_update() != 53897) {
+    if (uniffi_connected_ffi_checksum_method_telephonycallback_on_active_call_update() != 41164) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_connected_ffi_checksum_method_unpaircallback_on_device_unpaired() != 58117) {
+    if (uniffi_connected_ffi_checksum_method_unpaircallback_on_device_unpaired() != 20289) {
         return InitializationResult.apiChecksumMismatch
     }
 
