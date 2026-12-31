@@ -12,7 +12,7 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::io::{IsTerminal, Write};
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const EXIT_FAILURE: i32 = 1;
@@ -117,6 +117,33 @@ enum Command {
     Config {
         #[command(subcommand)]
         action: ConfigAction,
+    },
+    /// One-command server setup: workspace, config, service, and optional pairing.
+    Setup {
+        /// Accept all defaults without prompting (implies no interactive pairing).
+        #[arg(long)]
+        yes: bool,
+        /// Server display name. Defaults to this machine's hostname.
+        #[arg(long)]
+        name: Option<String>,
+        /// QUIC/UDP port. Defaults to 47999.
+        #[arg(long)]
+        port: Option<u16>,
+        /// Inbox directory. Defaults to ~/Connected/Inbox.
+        #[arg(long, value_name = "DIR")]
+        inbox: Option<PathBuf>,
+        /// Read-only shared directory. Defaults to ~/Connected/Share.
+        #[arg(long, value_name = "DIR")]
+        share: Option<PathBuf>,
+        /// Do not write or start the systemd user service.
+        #[arg(long)]
+        no_service: bool,
+        /// Replace an existing configuration file.
+        #[arg(long)]
+        force: bool,
+        /// Wait for and approve the first device immediately after setup.
+        #[arg(long)]
+        pair: bool,
     },
 }
 
@@ -241,6 +268,21 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
 
     match command {
         Command::Config { action } => run_config(config, socket, json, action),
+        Command::Setup {
+            yes,
+            name,
+            port,
+            inbox,
+            share,
+            no_service,
+            force,
+            pair,
+        } => {
+            run_setup(
+                config, socket, json, yes, name, port, inbox, share, no_service, force, pair,
+            )
+            .await
+        }
         Command::Pair {
             target,
             addr,
@@ -300,7 +342,9 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
                 Command::Daemon { action } => match action {
                     DaemonAction::Stop => run_stop(json, &context).await,
                 },
-                Command::Config { .. } | Command::Pair { .. } => unreachable!("handled above"),
+                Command::Config { .. } | Command::Setup { .. } | Command::Pair { .. } => {
+                    unreachable!("handled above")
+                }
             }
         }
     }
@@ -316,6 +360,394 @@ fn client_context(overrides: RuntimeOverrides) -> Result<ClientContext, CliFailu
     Ok(ClientContext {
         socket: context.paths.socket_path,
     })
+}
+
+struct ServiceSetupResult {
+    ok: bool,
+    unit_path: Option<PathBuf>,
+    message: String,
+}
+
+fn systemd_quote(value: &Path) -> String {
+    let value = value
+        .to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    format!("\"{value}\"")
+}
+
+fn render_service_unit(
+    executable: &Path,
+    config_override: Option<&Path>,
+    socket_override: Option<&Path>,
+) -> String {
+    let mut exec = systemd_quote(executable);
+    if let Some(config) = config_override {
+        exec.push_str(" \"--config\" ");
+        exec.push_str(&systemd_quote(config));
+    }
+    if let Some(socket) = socket_override {
+        exec.push_str(" \"--socket\" ");
+        exec.push_str(&systemd_quote(socket));
+    }
+    format!(
+        "[Unit]\nDescription=Connected Server & CLI\nDocumentation=https://github.com/paterkleomenis/connected\nAfter=network-online.target\n\n[Service]\nType=simple\nExecStart={exec}\nRestart=on-failure\nRestartSec=3\nTimeoutStopSec=20\nNoNewPrivileges=true\nPrivateTmp=true\n\n[Install]\nWantedBy=default.target\n"
+    )
+}
+
+fn find_connectedd_executable() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join("connectedd");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join("connectedd");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn install_user_service(
+    config_override: Option<&Path>,
+    socket_override: Option<&Path>,
+) -> ServiceSetupResult {
+    let Some(executable) = find_connectedd_executable() else {
+        return ServiceSetupResult {
+            ok: false,
+            unit_path: None,
+            message: "connectedd was not found next to connected or on PATH; start it manually"
+                .to_string(),
+        };
+    };
+    let unit_dir = dirs::config_dir()
+        .or_else(|| dirs::home_dir().map(|home| home.join(".config")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("systemd")
+        .join("user");
+    let unit_path = unit_dir.join("connected-daemon.service");
+    if let Err(error) = std::fs::create_dir_all(&unit_dir) {
+        return ServiceSetupResult {
+            ok: false,
+            unit_path: Some(unit_path),
+            message: format!("failed to create {}: {error}", unit_dir.display()),
+        };
+    }
+    let unit = render_service_unit(&executable, config_override, socket_override);
+    if let Err(error) = std::fs::write(&unit_path, unit) {
+        return ServiceSetupResult {
+            ok: false,
+            unit_path: Some(unit_path),
+            message: format!("failed to write {}: {error}", unit_dir.display()),
+        };
+    }
+
+    let run_systemctl = |args: &[&str]| -> Result<String, String> {
+        let output = std::process::Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .output()
+            .map_err(|error| format!("systemctl is unavailable: {error}"))?;
+        if output.status.success() {
+            Ok(String::from_utf8_lossy(&output.stderr).trim().to_string())
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+        }
+    };
+
+    for args in [
+        &["daemon-reload"][..],
+        &["enable", "connected-daemon"][..],
+        &["restart", "connected-daemon"][..],
+    ] {
+        if let Err(error) = run_systemctl(args) {
+            let detail = if error.is_empty() {
+                "no error output".to_string()
+            } else {
+                error
+            };
+            return ServiceSetupResult {
+                ok: false,
+                unit_path: Some(unit_path),
+                message: format!(
+                    "wrote the user unit, but `systemctl --user {}` failed: {detail}",
+                    args.join(" ")
+                ),
+            };
+        }
+    }
+    ServiceSetupResult {
+        ok: true,
+        unit_path: Some(unit_path),
+        message: "systemd user service enabled and started".to_string(),
+    }
+}
+
+async fn daemon_ready(socket: &Path, wait: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        if transport::call(socket, Request::Status).await.is_ok() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}
+
+fn toml_quote(value: &str) -> String {
+    format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn write_setup_config(
+    path: &Path,
+    name: &str,
+    port: u16,
+    inbox: &Path,
+    share: &Path,
+) -> Result<(), CliFailure> {
+    let Some(parent) = path.parent() else {
+        return Err(CliFailure::new(
+            EXIT_FAILURE,
+            "config path has no parent directory",
+        ));
+    };
+    std::fs::create_dir_all(parent).map_err(|error| {
+        CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to create {}: {error}", parent.display()),
+        )
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+    }
+    let content = format!(
+        "# Generated by `connected setup`. Edit and restart the service if needed.\nname = {}\nport = {}\nbind = \"0.0.0.0\"\ninbox = {}\nlog_level = \"info\"\n\n[[shares]]\nid = \"share\"\nname = \"Shared Files\"\npath = {}\nmode = \"read_only\"\n",
+        toml_quote(name),
+        port,
+        toml_quote(&inbox.to_string_lossy()),
+        toml_quote(&share.to_string_lossy()),
+    );
+    let tmp = path.with_extension(format!("toml.tmp.{}", std::process::id()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&tmp).map_err(|error| {
+        CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to write {}: {error}", tmp.display()),
+        )
+    })?;
+    file.write_all(content.as_bytes()).map_err(|error| {
+        CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to write {}: {error}", tmp.display()),
+        )
+    })?;
+    let _ = file.sync_all();
+    drop(file);
+    std::fs::rename(&tmp, path).map_err(|error| {
+        CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to replace {}: {error}", path.display()),
+        )
+    })?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_setup(
+    config: Option<PathBuf>,
+    socket: Option<PathBuf>,
+    json: bool,
+    yes: bool,
+    name: Option<String>,
+    port: Option<u16>,
+    inbox: Option<PathBuf>,
+    share: Option<PathBuf>,
+    no_service: bool,
+    force: bool,
+    pair: bool,
+) -> Result<(), CliFailure> {
+    if json && pair {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "--pair is interactive and cannot be combined with --json",
+        ));
+    }
+    let config_path = resolve_config_file(config.as_deref());
+    let mut config_created = false;
+    let mut notice = None;
+
+    if config_path.exists() && !force {
+        notice = Some(format!(
+            "{} already exists; keeping it (use --force to replace it)",
+            config_path.display()
+        ));
+    } else {
+        let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let absolute = |path: PathBuf| {
+            if path.is_absolute() {
+                path
+            } else {
+                current_dir.join(path)
+            }
+        };
+        let workspace = dirs::home_dir()
+            .unwrap_or_else(|| current_dir.clone())
+            .join("Connected");
+        let inbox = inbox
+            .map(absolute)
+            .unwrap_or_else(|| workspace.join("Inbox"));
+        let share = share
+            .map(absolute)
+            .unwrap_or_else(|| workspace.join("Share"));
+        for directory in [&inbox, &share] {
+            std::fs::create_dir_all(directory).map_err(|error| {
+                CliFailure::new(
+                    EXIT_FAILURE,
+                    format!("failed to create {}: {error}", directory.display()),
+                )
+            })?;
+        }
+        let server_name = name.unwrap_or_else(crate::config::default_hostname);
+        if server_name.trim().is_empty() {
+            return Err(CliFailure::new(
+                EXIT_REQUEST_FAILED,
+                "server name must not be empty",
+            ));
+        }
+        let port = port.unwrap_or(crate::config::DEFAULT_PORT);
+        if port == 0 {
+            return Err(CliFailure::new(
+                EXIT_REQUEST_FAILED,
+                "port must not be zero",
+            ));
+        }
+        write_setup_config(&config_path, &server_name, port, &inbox, &share)?;
+        config_created = true;
+    }
+
+    let overrides = RuntimeOverrides {
+        config: Some(config_path.clone()),
+        socket: socket.clone(),
+        ..RuntimeOverrides::default()
+    };
+    let context = resolve_context(&overrides)
+        .map_err(|error| CliFailure::new(EXIT_FAILURE, format!("{error:#}")))?;
+    let resolved_socket = context.paths.socket_path.clone();
+
+    let service = if no_service {
+        ServiceSetupResult {
+            ok: false,
+            unit_path: None,
+            message: "skipped (--no-service)".to_string(),
+        }
+    } else {
+        install_user_service(config.as_deref(), socket.as_deref())
+    };
+    let ready = daemon_ready(&resolved_socket, Duration::from_secs(6)).await;
+
+    let share_summary = context.config.shares.first().map(|share| {
+        let path = if share.path.is_absolute() {
+            share.path.clone()
+        } else {
+            context.paths.config_dir.join(&share.path)
+        };
+        (share.name.clone(), path)
+    });
+
+    if json {
+        print_json(&json!({
+            "created": config_created,
+            "config": config_path,
+            "name": context.config.resolved_name(),
+            "role": "server",
+            "inbox": context.paths.inbox,
+            "share": share_summary.as_ref().map(|(name, path)| json!({"name": name, "path": path})),
+            "service": {
+                "ok": service.ok,
+                "unit_path": service.unit_path,
+                "message": service.message,
+            },
+            "daemon_ready": ready,
+            "notice": notice,
+        }))?;
+        return Ok(());
+    }
+
+    println!("Connected Server setup");
+    println!("  Name:    {}", context.config.resolved_name());
+    println!("  Role:    server");
+    println!("  Config:  {}", config_path.display());
+    if let Some(notice) = notice {
+        println!("  Note:    {notice}");
+    }
+    println!("  Inbox:   {}", context.paths.inbox.display());
+    if let Some((name, path)) = share_summary {
+        println!("  Share:   {name} (read-only) at {}", path.display());
+    }
+    if let Some(unit_path) = &service.unit_path {
+        println!("  Service: {} ({})", unit_path.display(), service.message);
+    } else {
+        println!("  Service: {}", service.message);
+    }
+
+    if ready {
+        println!("\nDaemon is ready.");
+        println!(
+            "Pair a phone/computer from the Connected app, or keep `connected pair --listen` open."
+        );
+    } else {
+        println!("\nDaemon is not running yet.");
+        if service.ok {
+            println!(
+                "Check `systemctl --user status connected-daemon` and `journalctl --user -u connected-daemon -n 50`."
+            );
+        } else {
+            println!("Start it manually in another terminal with: connectedd");
+        }
+    }
+
+    if pair && !ready {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "cannot --pair because the daemon is not running",
+        ));
+    }
+    if ready && (pair || (!yes && std::io::stdin().is_terminal())) {
+        let listen_now = if pair {
+            true
+        } else {
+            print!("\nListen for and approve a pairing now? [Y/n] ");
+            let _ = std::io::stdout().flush();
+            let answer = tokio::task::spawn_blocking(|| {
+                let mut line = String::new();
+                let _ = std::io::stdin().read_line(&mut line);
+                line.trim().to_ascii_lowercase()
+            })
+            .await
+            .unwrap_or_default();
+            answer.is_empty() || answer == "y" || answer == "yes"
+        };
+        if listen_now {
+            run_pair_listen(config, socket, false).await?;
+        }
+    }
+    Ok(())
 }
 
 fn run_config(
@@ -1532,6 +1964,20 @@ mod tests {
         assert_eq!(human_bytes(512), "512 B");
         assert_eq!(human_bytes(1536), "1.5 KiB");
         assert_eq!(human_bytes(5 * 1024 * 1024), "5.0 MiB");
+    }
+
+    #[test]
+    fn setup_service_unit_quotes_paths_and_passes_overrides() {
+        let unit = render_service_unit(
+            Path::new("/opt/My Server/connectedd"),
+            Some(Path::new("/tmp/My Config/config.toml")),
+            None,
+        );
+        assert!(unit.contains(
+            "ExecStart=\"/opt/My Server/connectedd\" \"--config\" \"/tmp/My Config/config.toml\""
+        ));
+        assert!(unit.contains("Restart=on-failure"));
+        assert!(unit.contains("WantedBy=default.target"));
     }
 
     #[test]

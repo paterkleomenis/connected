@@ -198,9 +198,13 @@ a desktop session and `connected` controls it over a private local socket:
 
 ```bash
 just build-daemon
-./target/debug/connectedd --help
-./target/debug/connected --help
+./target/debug/connected setup          # workspace, config, service, first pairing
+./target/debug/connected status
 ```
+
+`connected setup` creates `~/Connected/Inbox` and `~/Connected/Share`, writes a
+ready-to-use config, installs/starts the systemd user service, and offers to
+approve the first device pairing. Manual TOML editing is optional.
 
 The daemon advertises itself with the **Server** role and capability metadata,
 so paired Android, iOS, and Desktop clients label it as a server and hide

@@ -792,6 +792,130 @@ fn port_fallback_logs_guidance_when_another_instance_holds_the_port() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn one_command_setup_creates_ready_server_workspace() {
+    let root = test_root("setup-command");
+    let config = root.join("server.toml");
+    let inbox = root.join("Inbox");
+    let share = root.join("Share");
+    let port = free_port();
+
+    let run_setup = |extra: &[&str]| {
+        let mut command = Command::new(CONNECTED);
+        clean_env(&mut command);
+        command
+            .arg("--config")
+            .arg(&config)
+            .args(["--json", "setup", "--yes", "--no-service"])
+            .args(extra)
+            .output()
+            .expect("run connected setup")
+    };
+
+    let port_string = port.to_string();
+    let output = run_setup(&[
+        "--name",
+        "Easy Server",
+        "--inbox",
+        inbox.to_str().unwrap(),
+        "--share",
+        share.to_str().unwrap(),
+        "--port",
+        &port_string,
+    ]);
+    assert!(
+        output.status.success(),
+        "setup failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let summary: Value = serde_json::from_slice(&output.stdout).expect("setup JSON");
+    assert_eq!(summary["created"], true);
+    assert_eq!(summary["name"], "Easy Server");
+    assert_eq!(summary["role"], "server");
+    assert_eq!(summary["inbox"], inbox.display().to_string());
+    assert_eq!(summary["share"]["name"], "Shared Files");
+    assert_eq!(summary["service"]["ok"], false);
+    assert_eq!(summary["daemon_ready"], false);
+    assert!(config.is_file());
+    assert!(inbox.is_dir());
+    assert!(share.is_dir());
+
+    // A second run without --force keeps the existing config and reports it.
+    let second: Value = serde_json::from_slice(&run_setup(&[]).stdout).expect("second setup JSON");
+    assert_eq!(second["created"], false);
+    assert!(
+        second["notice"]
+            .as_str()
+            .unwrap()
+            .contains("already exists")
+    );
+
+    // The generated config starts the daemon with no manual editing.
+    let socket = root.join("daemon.sock");
+    let log_path = root.join("daemon.log");
+    let log = File::create(&log_path).unwrap();
+    let stderr = log.try_clone().unwrap();
+    let mut command = Command::new(CONNECTEDD);
+    clean_env(&mut command);
+    command
+        .arg("--config")
+        .arg(&config)
+        .arg("--socket")
+        .arg(&socket)
+        .arg("--data-dir")
+        .arg(root.join("data"))
+        .arg("--state-dir")
+        .arg(root.join("state"))
+        .arg("--runtime-dir")
+        .arg(root.join("run"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(stderr));
+    let mut daemon = command.spawn().expect("spawn daemon from setup config");
+
+    let status = wait_until(Duration::from_secs(15), || {
+        let mut probe = Command::new(CONNECTED);
+        clean_env(&mut probe);
+        let output = probe
+            .arg("--config")
+            .arg(&config)
+            .arg("--socket")
+            .arg(&socket)
+            .args(["--json", "status"])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        serde_json::from_slice::<Value>(&output.stdout).ok()
+    });
+    assert_eq!(status["role"], "server");
+    assert_eq!(status["port"], port);
+    let caps: Vec<&str> = status["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert!(caps.contains(&"shares.read"));
+    assert!(caps.contains(&"status.read"));
+
+    let mut stop = Command::new(CONNECTED);
+    clean_env(&mut stop);
+    let _ = stop
+        .arg("--config")
+        .arg(&config)
+        .arg("--socket")
+        .arg(&socket)
+        .args(["daemon", "stop"])
+        .output();
+    wait_until(Duration::from_secs(15), || {
+        daemon.try_wait().ok().flatten().map(|_| ())
+    });
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn server_rpc_grants_and_read_only_shares_are_enforced() {
     let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);

@@ -35,19 +35,42 @@ same `connected-core` crate** in this repository:
 A release tarball contains `connectedd`, `connected`, the systemd user unit,
 and an example config.
 
+### One-command setup
+
+Install the two binaries, then run one command:
+
 ```bash
 tar -xzf connected-daemon-linux-x86_64.tar.gz
 cd connected-daemon-linux-x86_64
 sudo install -m 0755 connectedd connected /usr/local/bin/
-install -Dm644 connected-daemon.service ~/.config/systemd/user/connected-daemon.service
-install -Dm644 connected-daemon.toml.example ~/.config/connected-daemon/config.toml
-
-systemctl --user daemon-reload
-systemctl --user enable --now connected-daemon
+connected setup
 ```
 
-The unit's `ExecStart` points at `/usr/local/bin/connectedd`; adjust it if the
-binaries were installed somewhere else.
+`connected setup`:
+
+- creates `~/Connected/Inbox` and `~/Connected/Share`
+- writes `~/.config/connected-daemon/config.toml` with the server name, inbox,
+  and a read-only **Shared Files** share
+- installs `~/.config/systemd/user/connected-daemon.service`
+- reloads, enables, and starts the systemd user service
+- checks that the daemon is ready
+- offers to listen for and approve a first pairing immediately
+
+No manual TOML editing or systemd commands are required. Common options:
+
+```bash
+connected setup --name "Living Room Server"
+connected setup --inbox /srv/connected/inbox --share /srv/connected/shared
+connected setup --no-service     # config/workspace only; start connectedd yourself
+connected setup --force          # replace an existing config (keeps workspace files)
+connected setup --pair           # go straight to pairing approval
+connected setup --yes            # non-interactive: defaults, no pairing prompt
+```
+
+After setup, pair from the Connected app on a phone/computer. If no pairing
+prompt was accepted during setup, run `connected pair --listen`. If systemd is
+unavailable (for example in a container), setup still writes the config and
+prints how to start `connectedd` manually.
 
 To keep the daemon running without an active login session (for example after
 an SSH logout), enable lingering once:
@@ -66,6 +89,14 @@ journalctl --user -u connected-daemon -f
 `connectedd` runs in the foreground; systemd is responsible for backgrounding
 and restarting it. Do not run two daemons with the same runtime directory or
 socket.
+
+### Manual configuration
+
+For custom deployments, copy `connected-daemon.service` and
+`connected-daemon.toml.example` into place manually and start the unit. The
+unit's `ExecStart` points at `/usr/local/bin/connectedd`; adjust it if binaries
+live elsewhere. `connected config init` and `connected config check` remain
+available for manual config management.
 
 ### Firewall
 
