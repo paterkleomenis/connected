@@ -93,7 +93,9 @@ pub fn save_history(path: &Path, transfers: &[TransferInfo]) -> Result<()> {
         version: HISTORY_VERSION,
         transfers: transfers.to_vec(),
     };
-    let bytes = serde_json::to_vec_pretty(&file).context("failed to serialize transfer history")?;
+    // Compact JSON keeps frequent atomic rewrites small; the file is a state
+    // store, not a human-facing report (`connected transfers` is that view).
+    let bytes = serde_json::to_vec(&file).context("failed to serialize transfer history")?;
     let tmp_path = path.with_extension(format!("json.tmp.{}", std::process::id()));
 
     {

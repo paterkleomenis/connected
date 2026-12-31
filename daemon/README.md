@@ -182,7 +182,10 @@ Precedence for paths is CLI flag, environment variable, config file, default:
 - `--runtime-dir` / `CONNECTED_DAEMON_RUNTIME_DIR` (`connectedd`; the env var also affects the CLI's default socket resolution)
 
 Relative paths in the config file resolve against the config file's directory.
-The socket path must fit the Unix socket path limit (about 104 bytes).
+The socket path must fit the Unix socket path limit (about 104 bytes). An
+existing runtime directory must be owned by the daemon user and mode `0700`;
+the daemon refuses to run rather than silently changing permissions on a shared
+directory such as `/tmp`.
 
 Example with a receive hook:
 

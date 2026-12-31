@@ -2,10 +2,12 @@
 
 #![cfg(target_os = "linux")]
 
+use connected_core::{ConnectedClient, ConnectedEvent, DeviceType};
 use serde_json::Value;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
-use std::net::UdpSocket;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::mpsc;
@@ -106,11 +108,17 @@ impl TestDaemon {
 
     fn start(&mut self) {
         assert!(self.child.is_none(), "daemon already running");
+        let history_line = if self.extra_config.contains("history_limit") {
+            ""
+        } else {
+            "history_limit = 50\n"
+        };
         let config = format!(
-            "name = \"{}\"\nport = {}\nbind = \"127.0.0.1\"\ninbox = \"{}\"\nhistory_limit = 50\nlog_level = \"info\"\n{}",
+            "name = \"{}\"\nport = {}\nbind = \"127.0.0.1\"\ninbox = \"{}\"\n{}log_level = \"info\"\n{}",
             self.name,
             self.port,
             self.paths.inbox.display(),
+            history_line,
             self.extra_config
         );
         std::fs::write(&self.paths.config, config).expect("write config");
@@ -327,6 +335,35 @@ fn transfer_by_id<'a>(transfers: &'a Value, id: &str) -> Option<&'a Value> {
         .as_array()?
         .iter()
         .find(|transfer| transfer["id"] == id)
+}
+
+fn raw_ipc(socket: &Path, writes: &[&[u8]]) -> String {
+    let mut stream = UnixStream::connect(socket).expect("connect raw IPC socket");
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .set_write_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    for write in writes {
+        if stream.write_all(write).is_err() {
+            break;
+        }
+    }
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let mut response = String::new();
+    let _ = stream.read_to_string(&mut response);
+    response
+}
+
+fn first_json_line(response: &str) -> Value {
+    serde_json::from_str(
+        response
+            .lines()
+            .next()
+            .unwrap_or_else(|| panic!("expected a JSON response line, got {response:?}")),
+    )
+    .unwrap_or_else(|error| panic!("invalid JSON response {response:?}: {error}"))
 }
 
 #[test]
@@ -650,11 +687,177 @@ fn pairing_rejection_leaves_no_trust_and_cancel_stops_transfer() {
 }
 
 #[test]
+fn multi_file_send_completes_and_history_limit_is_enforced() {
+    let root = test_root("multi-history");
+    let mut a = TestDaemon::new(&root.join("a"), "Daemon A", "");
+    let mut b = TestDaemon::new(&root.join("b"), "Daemon B", "history_limit = 3\n");
+    a.start();
+    b.start();
+    let operation = pair_and_approve(&a, &b);
+    assert_eq!(operation["state"], "approved");
+
+    let mut paths = Vec::new();
+    for index in 0..5 {
+        let path = root.join(format!("file-{index}.txt"));
+        std::fs::write(&path, format!("payload-{index}")).unwrap();
+        paths.push(path);
+    }
+
+    let mut args = vec!["--json", "send", "--detach", "Daemon B"];
+    let path_strings: Vec<String> = paths
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    args.extend(path_strings.iter().map(String::as_str));
+    let output = a.cli_output(&args);
+    assert!(
+        output.status.success(),
+        "multi-send failed: stdout={} stderr={} logs: A={} B={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        a.log_contents(),
+        b.log_contents()
+    );
+    let started: Value = serde_json::from_slice(&output.stdout).expect("detach JSON");
+    let transfers = started["transfers"].as_array().expect("transfers array");
+    assert_eq!(
+        transfers.len(),
+        5,
+        "each top-level path is tracked separately"
+    );
+    let ids: Vec<String> = transfers
+        .iter()
+        .map(|transfer| transfer["id"].as_str().unwrap().to_string())
+        .collect();
+
+    for (index, path) in paths.iter().enumerate() {
+        let received = b
+            .paths
+            .inbox
+            .join(path.file_name().unwrap().to_string_lossy().as_ref());
+        wait_until(Duration::from_secs(15), || {
+            (std::fs::read(&received).ok().as_deref()
+                == Some(format!("payload-{index}").as_bytes()))
+            .then_some(())
+        });
+    }
+
+    // All sender transfers complete, and the receiver retains only the
+    // configured three newest terminal records.
+    wait_until(Duration::from_secs(15), || {
+        let all = a.cli_json(&["--json", "transfers"]);
+        let all_completed = ids
+            .iter()
+            .all(|id| transfer_by_id(&all, id).is_some_and(|t| t["status"] == "completed"));
+        let b_transfers = b.cli_json(&["--json", "transfers"]);
+        let b_records = b_transfers.as_array().unwrap();
+        (all_completed
+            && b_records.len() == 3
+            && b_records.iter().all(|t| t["status"] == "completed"))
+        .then_some(())
+    });
+
+    a.stop();
+    b.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn untrusted_client_upload_is_rejected_and_never_lands_in_inbox() {
+    let root = test_root("untrusted-send");
+    let mut daemon = TestDaemon::new(&root.join("daemon"), "Daemon A", "");
+    daemon.start();
+
+    let rogue = ConnectedClient::new_with_ip(
+        "Rogue Client".to_string(),
+        DeviceType::Unknown,
+        free_port(),
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        Some(root.join("rogue").join("storage")),
+    )
+    .await
+    .expect("rogue client init");
+    let mut events = rogue.subscribe();
+
+    let source = root.join("unsolicited.txt");
+    std::fs::write(&source, b"must be rejected").unwrap();
+    let transfer_id = rogue
+        .send_file(IpAddr::V4(Ipv4Addr::LOCALHOST), daemon.port, source.clone())
+        .await
+        .expect("rogue send should start and be rejected by the daemon");
+
+    let outcome = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            match events.recv().await.expect("rogue event") {
+                ConnectedEvent::TransferFailed { id, error } if id == transfer_id => {
+                    return error;
+                }
+                ConnectedEvent::TransferCompleted { id, .. } if id == transfer_id => {
+                    panic!("untrusted transfer unexpectedly completed");
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .expect("daemon did not reject the untrusted transfer in time");
+    assert!(
+        outcome.to_ascii_lowercase().contains("declin")
+            || outcome.to_ascii_lowercase().contains("reject"),
+        "unexpected rejection error: {outcome}"
+    );
+    assert!(
+        !daemon.paths.inbox.join("unsolicited.txt").exists(),
+        "untrusted file must not be written to the inbox"
+    );
+    let history = daemon.cli_json(&["--json", "transfers"]);
+    assert_eq!(
+        history.as_array().unwrap().len(),
+        0,
+        "rejected untrusted uploads must not become completed history: {history}"
+    );
+
+    rogue.shutdown().await;
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn single_instance_stale_socket_and_config_workflow() {
     let root = test_root("lifecycle");
     let mut daemon = TestDaemon::new(&root.join("daemon"), "Lifecycle Daemon", "");
     daemon.start();
     let first_identity = daemon.cli_json(&["--json", "status"])["device_id"].clone();
+
+    // Raw IPC clients must complete the versioned hello first, and malformed
+    // frames only terminate their own connection.
+    let no_hello = first_json_line(&raw_ipc(
+        &daemon.paths.socket,
+        &[b"{\"type\":\"status\"}\n"],
+    ));
+    assert_eq!(no_hello["type"], "error");
+    assert_eq!(no_hello["data"]["code"], "bad_request");
+    assert!(
+        no_hello["data"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("hello required")
+    );
+
+    let bad_version = first_json_line(&raw_ipc(
+        &daemon.paths.socket,
+        &[b"{\"type\":\"hello\",\"data\":{\"protocol_version\":999}}\n"],
+    ));
+    assert_eq!(bad_version["type"], "error");
+    assert_eq!(bad_version["data"]["code"], "unsupported");
+
+    let hello: &[u8] = b"{\"type\":\"hello\",\"data\":{\"protocol_version\":1}}\n";
+    let malformed = raw_ipc(&daemon.paths.socket, &[hello, b"not json\n"]);
+    assert_eq!(first_json_line(&malformed)["type"], "hello");
+    assert!(
+        daemon.cli_output(&["--json", "status"]).status.success(),
+        "malformed IPC input must not affect the daemon"
+    );
 
     // A second daemon on the same paths must fail quickly and leave the first running.
     let conflict_log = root.join("conflict.log");

@@ -42,6 +42,10 @@ pub enum Request {
     ListTransfers {
         active_only: bool,
         limit: Option<usize>,
+        /// Optional ID filter used by follow-mode clients so polling a few
+        /// transfers does not copy and serialize the whole history.
+        #[serde(default)]
+        ids: Option<Vec<String>>,
     },
     CancelTransfer {
         transfer_id: String,

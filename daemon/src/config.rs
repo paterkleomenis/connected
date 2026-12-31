@@ -169,3 +169,50 @@ pub fn example_config() -> &'static str {
 # timeout_secs = 60
 "#
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unknown_fields_and_invalid_basic_values() {
+        assert!(toml::from_str::<Config>("unknown_field = true").is_err());
+
+        let mut config = Config {
+            port: Some(0),
+            ..Config::default()
+        };
+        assert!(config.validate().is_err());
+        config.port = Some(47999);
+        config.history_limit = Some(0);
+        assert!(config.validate().is_err());
+        config.history_limit = Some(1);
+        config.name = Some("   ".to_string());
+        assert!(config.validate().is_err());
+        config.name = Some("nas".to_string());
+        assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_hook_executable_placeholders_and_timeout() {
+        let mut config = Config {
+            hooks: vec![HookConfig {
+                event: HookEvent::TransferReceived,
+                command: vec!["relative-tool".to_string(), "{path}".to_string()],
+                timeout_secs: 60,
+            }],
+            ..Config::default()
+        };
+        assert!(config.validate().is_err());
+
+        config.hooks[0].command = vec!["/bin/echo".to_string(), "{path}".to_string()];
+        assert!(config.validate().is_ok());
+
+        config.hooks[0].command[1] = "{not_a_field}".to_string();
+        assert!(config.validate().is_err());
+
+        config.hooks[0].command = vec!["/bin/echo".to_string()];
+        config.hooks[0].timeout_secs = 0;
+        assert!(config.validate().is_err());
+    }
+}

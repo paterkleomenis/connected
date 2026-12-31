@@ -140,6 +140,7 @@ enum ConfigAction {
     Check,
 }
 
+#[derive(Debug)]
 struct CliFailure {
     code: i32,
     message: String,
@@ -972,6 +973,7 @@ async fn follow_transfers(
             .call(Request::ListTransfers {
                 active_only: false,
                 limit: None,
+                ids: Some(ids.iter().cloned().collect()),
             })
             .await?
         {
@@ -1050,6 +1052,7 @@ async fn follow_transfers(
         .call(Request::ListTransfers {
             active_only: false,
             limit: None,
+            ids: Some(ids.iter().cloned().collect()),
         })
         .await?
     {
@@ -1141,7 +1144,11 @@ async fn run_transfers(
     limit: Option<usize>,
 ) -> Result<(), CliFailure> {
     let transfers = match context
-        .call(Request::ListTransfers { active_only, limit })
+        .call(Request::ListTransfers {
+            active_only,
+            limit,
+            ids: None,
+        })
         .await?
     {
         Response::Transfers(transfers) => transfers,
@@ -1245,6 +1252,24 @@ async fn run_cancel(
     }
 }
 
+fn write_line_to<W: Write>(writer: &mut W, line: &str) -> Result<bool, CliFailure> {
+    match writeln!(writer, "{line}") {
+        Ok(()) => Ok(true),
+        // `connected events | head` closes the pipe after a few lines. That
+        // is normal shell usage, not a command failure.
+        Err(error) if error.kind() == std::io::ErrorKind::BrokenPipe => Ok(false),
+        Err(error) => Err(CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to write to stdout: {error}"),
+        )),
+    }
+}
+
+fn write_stdout_line(line: &str) -> Result<bool, CliFailure> {
+    let stdout = std::io::stdout();
+    write_line_to(&mut stdout.lock(), line)
+}
+
 async fn run_events(json: bool, context: &ClientContext) -> Result<(), CliFailure> {
     let mut subscription = transport::subscribe_events(&context.socket)
         .await
@@ -1255,16 +1280,15 @@ async fn run_events(json: bool, context: &ClientContext) -> Result<(), CliFailur
             "event": "stream.ready",
             "data": { "protocol_version": crate::ipc::IPC_PROTOCOL_VERSION },
         });
-        println!(
-            "{}",
-            serde_json::to_string(&ready).map_err(|error| {
-                CliFailure::new(EXIT_FAILURE, format!("failed to encode event: {error}"))
-            })?
-        );
+        let line = serde_json::to_string(&ready).map_err(|error| {
+            CliFailure::new(EXIT_FAILURE, format!("failed to encode event: {error}"))
+        })?;
+        if !write_stdout_line(&line)? {
+            return Ok(());
+        }
     } else {
         eprintln!("Subscribed to daemon events. Press Ctrl-C to stop.");
     }
-    std::io::stdout().flush().ok();
     loop {
         match subscription.next().await {
             Ok(Some(envelope)) => {
@@ -1272,18 +1296,22 @@ async fn run_events(json: bool, context: &ClientContext) -> Result<(), CliFailur
                     let line = serde_json::to_string(&envelope).map_err(|error| {
                         CliFailure::new(EXIT_FAILURE, format!("failed to encode event: {error}"))
                     })?;
-                    println!("{line}");
+                    if !write_stdout_line(&line)? {
+                        return Ok(());
+                    }
                 } else if envelope.event == "events.lagged" {
                     eprintln!("warning: event stream lagged: {}", envelope.data);
                 } else {
-                    println!(
+                    let line = format!(
                         "[{}] {} {}",
                         envelope.seq,
                         envelope.event,
                         serde_json::to_string(&envelope.data).unwrap_or_default()
                     );
+                    if !write_stdout_line(&line)? {
+                        return Ok(());
+                    }
                 }
-                std::io::stdout().flush().ok();
             }
             Ok(None) => return Ok(()),
             Err(error) => return Err(CliFailure::from(error)),
@@ -1328,5 +1356,22 @@ mod tests {
         assert_eq!(human_bytes(512), "512 B");
         assert_eq!(human_bytes(1536), "1.5 KiB");
         assert_eq!(human_bytes(5 * 1024 * 1024), "5.0 MiB");
+    }
+
+    #[test]
+    fn broken_stdout_pipe_is_a_clean_stop_for_event_streams() {
+        struct BrokenPipe;
+        impl Write for BrokenPipe {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "closed pipe",
+                ))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        assert!(!write_line_to(&mut BrokenPipe, "{\"event\":\"test\"}").unwrap());
     }
 }

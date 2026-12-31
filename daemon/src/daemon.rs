@@ -70,6 +70,9 @@ struct Model {
     transfers: Vec<TransferInfo>,
     pairing_requests: HashMap<String, PairingRequestInfo>,
     pairing_ops: HashMap<String, PairingOperation>,
+    /// Untrusted upload IDs rejected locally. Core emits a cancellation event
+    /// after a local reject; these IDs must not become phantom history rows.
+    ignored_transfers: HashMap<String, u64>,
     event_seq: u64,
 }
 
@@ -102,7 +105,7 @@ pub fn now_unix() -> u64 {
         .as_secs()
 }
 
-fn ensure_dir(path: &Path, private: bool) -> Result<()> {
+fn ensure_dir(path: &Path) -> Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => {
             if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
@@ -117,13 +120,53 @@ fn ensure_dir(path: &Path, private: bool) -> Result<()> {
             return Err(error).with_context(|| format!("failed to inspect {}", path.display()));
         }
     }
-    if private {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
+    Ok(())
+}
+
+/// The IPC socket and lock file live directly in the runtime directory, so it
+/// must be private to this user. Never chmod an existing directory the user
+/// pointed us at (for example `/tmp`): fail with actionable guidance instead.
+fn ensure_private_runtime_dir(path: &Path) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let created = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+                bail!("{} exists but is not a real directory", path.display());
+            }
+            false
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(path)
+                .with_context(|| format!("failed to create {}", path.display()))?;
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
                 .with_context(|| format!("failed to restrict permissions on {}", path.display()))?;
+            true
         }
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to inspect {}", path.display()));
+        }
+    };
+
+    let metadata = std::fs::symlink_metadata(path)
+        .with_context(|| format!("failed to inspect {}", path.display()))?;
+    #[allow(unsafe_code)]
+    let current_uid = unsafe { libc::geteuid() };
+    if metadata.uid() != current_uid {
+        bail!(
+            "runtime directory {} is owned by uid {}, not the daemon user (uid {})",
+            path.display(),
+            metadata.uid(),
+            current_uid
+        );
+    }
+    let mode = metadata.permissions().mode() & 0o777;
+    if !created && mode & 0o077 != 0 {
+        bail!(
+            "runtime directory {} must be private (mode 0700, found {mode:04o}); run `chmod 700 {}` or choose another runtime directory",
+            path.display(),
+            path.display()
+        );
     }
     Ok(())
 }
@@ -133,11 +176,11 @@ pub async fn run(args: DaemonArgs) -> Result<()> {
     let context = resolve_context(&args.overrides())?;
     let paths = context.paths.clone();
 
-    ensure_dir(&paths.data_dir, true)?;
-    ensure_dir(&paths.state_dir, true)?;
-    ensure_dir(&paths.runtime_dir, true)?;
-    ensure_dir(&paths.core_storage, true)?;
-    ensure_dir(&paths.inbox, false)?;
+    ensure_dir(&paths.data_dir)?;
+    ensure_dir(&paths.state_dir)?;
+    ensure_private_runtime_dir(&paths.runtime_dir)?;
+    ensure_dir(&paths.core_storage)?;
+    ensure_dir(&paths.inbox)?;
 
     let _instance_lock = acquire_instance_lock(&paths.lock_file)?;
 
@@ -185,6 +228,7 @@ pub async fn run(args: DaemonArgs) -> Result<()> {
             transfers: history,
             pairing_requests: HashMap::new(),
             pairing_ops: HashMap::new(),
+            ignored_transfers: HashMap::new(),
             event_seq: 0,
         }),
         events_tx,
@@ -413,9 +457,15 @@ impl Shared {
                 address,
                 paths,
             } => self.start_send(selector, address, paths).await,
-            Request::ListTransfers { active_only, limit } => {
-                Ok(Response::Transfers(self.list_transfers(active_only, limit)))
-            }
+            Request::ListTransfers {
+                active_only,
+                limit,
+                ids,
+            } => Ok(Response::Transfers(self.list_transfers(
+                active_only,
+                limit,
+                ids,
+            ))),
             Request::CancelTransfer { transfer_id } => self.cancel_transfer(transfer_id).await,
             _ => Err(Failure::new(
                 ErrorCode::BadRequest,
@@ -1144,13 +1194,24 @@ impl Shared {
         info
     }
 
-    fn list_transfers(&self, active_only: bool, limit: Option<usize>) -> Vec<TransferInfo> {
+    fn list_transfers(
+        &self,
+        active_only: bool,
+        limit: Option<usize>,
+        ids: Option<Vec<String>>,
+    ) -> Vec<TransferInfo> {
+        let id_filter: Option<HashSet<String>> = ids.map(|ids| ids.into_iter().collect());
         let mut transfers: Vec<_> = self
             .model
             .lock()
             .transfers
             .iter()
             .filter(|transfer| !active_only || transfer.status == TransferStatus::Active)
+            .filter(|transfer| {
+                id_filter
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&transfer.id))
+            })
             .cloned()
             .collect();
         transfers.sort_by(|a, b| {
@@ -1316,6 +1377,9 @@ impl Shared {
                 total_size,
             } => {
                 let mut model = self.model.lock();
+                if model.ignored_transfers.contains_key(&id) {
+                    return;
+                }
                 if let Some(transfer) = model.transfers.iter_mut().find(|t| t.id == id) {
                     transfer.bytes_transferred = bytes_transferred;
                     if total_size > 0 {
@@ -1339,6 +1403,21 @@ impl Shared {
                     warn!(transfer_id = %id, "failed to reject untrusted transfer from {from_device}: {error}");
                 } else {
                     info!(transfer_id = %id, from = %from_device, "rejected file transfer from untrusted peer");
+                    let now = now_unix();
+                    let mut model = self.model.lock();
+                    model
+                        .ignored_transfers
+                        .retain(|_, rejected_at| now.saturating_sub(*rejected_at) < 300);
+                    if model.ignored_transfers.len() >= 1024
+                        && let Some(oldest) = model
+                            .ignored_transfers
+                            .iter()
+                            .min_by_key(|(_, rejected_at)| **rejected_at)
+                            .map(|(transfer_id, _)| transfer_id.clone())
+                    {
+                        model.ignored_transfers.remove(&oldest);
+                    }
+                    model.ignored_transfers.insert(id, now);
                 }
             }
             ConnectedEvent::PairingRequest {
@@ -1509,13 +1588,24 @@ impl Shared {
         let now = now_unix();
         let envelope = {
             let mut model = self.model.lock();
+            if model.ignored_transfers.contains_key(&id) {
+                return;
+            }
+            let mut changed = false;
             if let Some(transfer) = model.transfers.iter_mut().find(|t| t.id == id) {
-                transfer.filename = filename;
-                if total_size > 0 {
-                    transfer.bytes_total = total_size;
+                if transfer.filename != filename {
+                    transfer.filename.clone_from(&filename);
+                    changed = true;
                 }
-                if transfer.peer.is_empty() || transfer.peer == "unknown" {
-                    transfer.peer = peer_device;
+                if total_size > 0 && transfer.bytes_total != total_size {
+                    transfer.bytes_total = total_size;
+                    changed = true;
+                }
+                if (transfer.peer.is_empty() || transfer.peer == "unknown")
+                    && transfer.peer != peer_device
+                {
+                    transfer.peer.clone_from(&peer_device);
+                    changed = true;
                 }
             } else {
                 model.transfers.push(TransferInfo {
@@ -1533,6 +1623,7 @@ impl Shared {
                     started_at: now,
                     completed_at: None,
                 });
+                changed = true;
             }
             let record = model
                 .transfers
@@ -1540,7 +1631,12 @@ impl Shared {
                 .find(|transfer| transfer.id == id)
                 .cloned()
                 .expect("inserted above");
-            self.save_locked(&mut model);
+            // Outgoing sends already persisted a fully populated record in
+            // register_outgoing_transfer; avoid a second atomic rewrite when
+            // the core start event adds no new information.
+            if changed {
+                self.save_locked(&mut model);
+            }
             self.envelope_locked(&mut model, "transfer.started", json!(record))
         };
         let _ = self.events_tx.send(envelope);
@@ -1571,6 +1667,9 @@ impl Shared {
         let now = now_unix();
         let (record, envelope) = {
             let mut model = self.model.lock();
+            if model.ignored_transfers.contains_key(&id) {
+                return;
+            }
             self.ensure_transfer_placeholder(&mut model, &id, &filename, now);
             let inbox = self.context.paths.inbox.clone();
             let record = model
@@ -1604,6 +1703,9 @@ impl Shared {
         let cancelled = error_text.to_ascii_lowercase().contains("cancel");
         let (record, envelope) = {
             let mut model = self.model.lock();
+            if model.ignored_transfers.contains_key(&id) {
+                return;
+            }
             self.ensure_transfer_placeholder(&mut model, &id, "unknown", now);
             let record = model
                 .transfers
@@ -1689,4 +1791,39 @@ pub fn init_tracing(configured_filter: &str) {
         .with_writer(std::io::stderr)
         .with_ansi(std::io::stderr().is_terminal())
         .try_init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn private_runtime_dir_never_chmods_shared_existing_directories() {
+        let root = std::env::temp_dir().join(format!(
+            "connected-daemon-runtime-dir-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let shared = root.join("shared");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = ensure_private_runtime_dir(&shared)
+            .expect_err("group/other-accessible existing directory must be refused");
+        assert!(error.to_string().contains("must be private"), "{error}");
+        assert_eq!(
+            std::fs::metadata(&shared).unwrap().permissions().mode() & 0o777,
+            0o755,
+            "existing directory permissions must not be silently changed"
+        );
+
+        let fresh = root.join("fresh");
+        ensure_private_runtime_dir(&fresh).expect("new private runtime dir");
+        assert_eq!(
+            std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

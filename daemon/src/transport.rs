@@ -11,7 +11,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
 
@@ -40,20 +40,9 @@ impl IpcConnection {
     }
 
     pub async fn read_request(&mut self) -> Result<Option<Request>, ClientError> {
-        let mut line = Vec::new();
-        let read = self
-            .reader
-            .read_until(b'\n', &mut line)
-            .await
-            .map_err(|error| ClientError::Unavailable(error.to_string()))?;
-        if read == 0 {
+        let Some(line) = read_limited_line(&mut self.reader, "request").await? else {
             return Ok(None);
-        }
-        if line.len() > MAX_IPC_LINE_BYTES {
-            return Err(ClientError::Protocol(format!(
-                "IPC request exceeds {MAX_IPC_LINE_BYTES} bytes"
-            )));
-        }
+        };
         let line = trim_ascii(&line);
         serde_json::from_slice(line)
             .map(Some)
@@ -67,20 +56,9 @@ impl IpcConnection {
     }
 
     pub async fn read_response(&mut self) -> Result<Option<Response>, ClientError> {
-        let mut line = Vec::new();
-        let read = self
-            .reader
-            .read_until(b'\n', &mut line)
-            .await
-            .map_err(|error| ClientError::Unavailable(error.to_string()))?;
-        if read == 0 {
+        let Some(line) = read_limited_line(&mut self.reader, "response").await? else {
             return Ok(None);
-        }
-        if line.len() > MAX_IPC_LINE_BYTES {
-            return Err(ClientError::Protocol(format!(
-                "IPC response exceeds {MAX_IPC_LINE_BYTES} bytes"
-            )));
-        }
+        };
         let line = trim_ascii(&line);
         serde_json::from_slice(line)
             .map(Some)
@@ -112,6 +90,50 @@ impl IpcConnection {
             .flush()
             .await
             .map_err(|error| ClientError::Unavailable(error.to_string()))
+    }
+}
+
+/// Read one newline-terminated IPC frame without ever buffering more than the
+/// protocol's maximum line size. Checking the length only after `read_until`
+/// would let a local peer grow memory arbitrarily before the check.
+async fn read_limited_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    kind: &str,
+) -> Result<Option<Vec<u8>>, ClientError> {
+    let mut line = Vec::new();
+    loop {
+        let available = reader
+            .fill_buf()
+            .await
+            .map_err(|error| ClientError::Unavailable(error.to_string()))?;
+        if available.is_empty() {
+            return if line.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(line))
+            };
+        }
+
+        if let Some(newline) = available.iter().position(|byte| *byte == b'\n') {
+            let take = newline + 1;
+            if line.len() + take > MAX_IPC_LINE_BYTES {
+                return Err(ClientError::Protocol(format!(
+                    "IPC {kind} exceeds {MAX_IPC_LINE_BYTES} bytes"
+                )));
+            }
+            line.extend_from_slice(&available[..take]);
+            reader.consume(take);
+            return Ok(Some(line));
+        }
+
+        let take = available.len();
+        if line.len() + take > MAX_IPC_LINE_BYTES {
+            return Err(ClientError::Protocol(format!(
+                "IPC {kind} exceeds {MAX_IPC_LINE_BYTES} bytes"
+            )));
+        }
+        line.extend_from_slice(available);
+        reader.consume(take);
     }
 }
 
@@ -263,6 +285,10 @@ pub fn acquire_instance_lock(lock_path: &Path) -> Result<InstanceLock> {
                 .with_context(|| format!("failed to lock instance file {}", lock_path.display()));
         }
     }
+    // Tighten an existing lock file too; `OpenOptionsExt::mode` only applies
+    // when the file is first created.
+    std::fs::set_permissions(lock_path, std::fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("failed to secure instance lock {}", lock_path.display()))?;
     let mut file = file;
     let _ = file.set_len(0);
     let _ = writeln!(file, "{}", std::process::id());
@@ -279,8 +305,10 @@ pub fn bind_ipc_listener(socket_path: &Path) -> Result<UnixListener> {
     if let Some(parent) = socket_path.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create socket directory {}", parent.display()))?;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
-            .with_context(|| format!("failed to secure socket directory {}", parent.display()))?;
+        // Do not chmod the parent: it may be the user's runtime dir or a
+        // shared directory such as /tmp when --socket is overridden. The
+        // socket itself is created with mode 0600 and the daemon verifies the
+        // connecting UID before reading anything.
     }
 
     match std::fs::symlink_metadata(socket_path) {
@@ -322,4 +350,76 @@ pub fn bind_ipc_listener(socket_path: &Path) -> Result<UnixListener> {
     std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600))
         .with_context(|| format!("failed to secure IPC socket {}", socket_path.display()))?;
     Ok(listener)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bounded_line_reader_rejects_oversized_frames_without_buffering_them() {
+        let at_limit = vec![b'a'; MAX_IPC_LINE_BYTES];
+        let mut reader = BufReader::new(&at_limit[..]);
+        let line = read_limited_line(&mut reader, "request")
+            .await
+            .expect("line at limit should parse")
+            .expect("some line");
+        assert_eq!(line.len(), MAX_IPC_LINE_BYTES);
+
+        let too_long = vec![b'a'; MAX_IPC_LINE_BYTES + 1];
+        let mut reader = BufReader::new(&too_long[..]);
+        let error = read_limited_line(&mut reader, "request")
+            .await
+            .expect_err("oversized unterminated frame must fail");
+        assert!(error.to_string().contains("exceeds"), "{error}");
+
+        let mut with_newline = vec![b'a'; MAX_IPC_LINE_BYTES];
+        with_newline.push(b'\n');
+        let mut reader = BufReader::new(&with_newline[..]);
+        let error = read_limited_line(&mut reader, "request")
+            .await
+            .expect_err("frame including newline above limit must fail");
+        assert!(error.to_string().contains("exceeds"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn bounded_line_reader_handles_unterminated_eof_and_multiple_lines() {
+        let data = b"first\nsecond";
+        let mut reader = BufReader::new(&data[..]);
+        assert_eq!(
+            read_limited_line(&mut reader, "request").await.unwrap(),
+            Some(b"first\n".to_vec())
+        );
+        assert_eq!(
+            read_limited_line(&mut reader, "request").await.unwrap(),
+            Some(b"second".to_vec())
+        );
+        assert_eq!(
+            read_limited_line(&mut reader, "request").await.unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn bind_refuses_non_socket_paths_and_live_sockets() {
+        let dir = std::env::temp_dir().join(format!(
+            "connected-daemon-transport-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let regular = dir.join("regular-file");
+        std::fs::write(&regular, b"do not delete me").unwrap();
+        let error = bind_ipc_listener(&regular).expect_err("non-socket path must be refused");
+        assert!(error.to_string().contains("non-socket"), "{error}");
+        assert_eq!(std::fs::read(&regular).unwrap(), b"do not delete me");
+
+        let socket = dir.join("daemon.sock");
+        let first = bind_ipc_listener(&socket).expect("first bind");
+        let error = bind_ipc_listener(&socket).expect_err("live socket must not be replaced");
+        assert!(error.to_string().contains("already listening"), "{error}");
+        assert!(socket.exists());
+        drop(first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

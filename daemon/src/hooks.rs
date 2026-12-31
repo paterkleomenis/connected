@@ -14,12 +14,13 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::Semaphore;
 
 pub const MAX_PENDING_HOOKS: usize = 64;
 pub const MAX_CONCURRENT_HOOKS: usize = 4;
 const MAX_LOGGED_OUTPUT: usize = 2048;
+const MAX_CAPTURED_OUTPUT_BYTES: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, serde::Deserialize)]
 pub enum HookEvent {
@@ -220,35 +221,86 @@ async fn run_hook(
     let mut child = command
         .spawn()
         .with_context(|| format!("failed to spawn hook executable {}", hook.command[0]))?;
+
+    // Drain both pipes concurrently while capturing only a bounded prefix.
+    // This keeps a chatty hook from blocking on a full pipe or growing
+    // daemon memory without bound.
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_task = tokio::spawn(async move {
+        match stdout_pipe {
+            Some(pipe) => drain_capped(pipe, MAX_CAPTURED_OUTPUT_BYTES).await,
+            None => Vec::new(),
+        }
+    });
+    let stderr_task = tokio::spawn(async move {
+        match stderr_pipe {
+            Some(pipe) => drain_capped(pipe, MAX_CAPTURED_OUTPUT_BYTES).await,
+            None => Vec::new(),
+        }
+    });
+
     if let Some(mut stdin) = child.stdin.take() {
         let bytes = serde_json::to_vec(payload)?;
-        stdin.write_all(&bytes).await?;
-        stdin.write_all(b"\n").await?;
-        drop(stdin);
+        let write_result = async {
+            stdin.write_all(&bytes).await?;
+            stdin.write_all(b"\n").await
+        }
+        .await;
+        if let Err(error) = write_result {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
+            return Err(error).context("failed to write hook stdin");
+        }
     }
 
-    let output = tokio::time::timeout(
-        Duration::from_secs(hook.timeout_secs),
-        child.wait_with_output(),
-    )
-    .await
-    .map_err(|_| anyhow::anyhow!("hook timed out after {}s", hook.timeout_secs))?
-    .context("failed to wait for hook process")?;
+    let status =
+        match tokio::time::timeout(Duration::from_secs(hook.timeout_secs), child.wait()).await {
+            Ok(result) => result.context("failed to wait for hook process")?,
+            Err(_) => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                let _ = stdout_task.await;
+                let _ = stderr_task.await;
+                bail!("hook timed out after {}s", hook.timeout_secs);
+            }
+        };
+    let stdout = stdout_task.await.unwrap_or_default();
+    let stderr = stderr_task.await.unwrap_or_default();
 
-    if !output.status.success() {
-        let stderr = truncate_output(&output.stderr);
-        bail!("exited with {}: {stderr}", output.status);
+    if !status.success() {
+        let stderr = truncate_output(&stderr);
+        bail!("exited with {status}: {stderr}");
     }
 
-    if !output.stdout.is_empty() || !output.stderr.is_empty() {
+    if !stdout.is_empty() || !stderr.is_empty() {
         tracing::debug!(
             event = hook.event.as_str(),
-            stdout = %truncate_output(&output.stdout),
-            stderr = %truncate_output(&output.stderr),
+            stdout = %truncate_output(&stdout),
+            stderr = %truncate_output(&stderr),
             "hook output"
         );
     }
     Ok(())
+}
+
+async fn drain_capped<R: tokio::io::AsyncRead + Unpin>(mut reader: R, limit: usize) -> Vec<u8> {
+    let mut captured = Vec::new();
+    let mut buffer = [0u8; 4096];
+    loop {
+        match reader.read(&mut buffer).await {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                if captured.len() < limit {
+                    let take = (limit - captured.len()).min(read);
+                    captured.extend_from_slice(&buffer[..take]);
+                }
+            }
+        }
+    }
+    captured
 }
 
 fn truncate_output(bytes: &[u8]) -> String {
@@ -324,5 +376,25 @@ mod tests {
             .await
             .expect_err("non-zero hook exit must fail");
         assert!(error.to_string().contains("exited with"), "{error:#}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn chatty_hook_output_is_drained_without_blocking_or_unbounded_buffering() {
+        // 256 KiB is larger than a typical pipe buffer; the daemon must drain
+        // stdout while the child runs while retaining only a bounded prefix.
+        let chatty = hook(
+            HookEvent::DeviceTrusted,
+            &[
+                "/bin/sh",
+                "-c",
+                "dd if=/dev/zero bs=1024 count=256 2>/dev/null",
+            ],
+        );
+        let started = std::time::Instant::now();
+        run_hook(&chatty, &BTreeMap::new(), &serde_json::json!({}))
+            .await
+            .expect("chatty hook should finish");
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 }
