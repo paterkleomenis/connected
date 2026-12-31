@@ -924,6 +924,69 @@ pub(crate) fn system_notification() -> notify_rust::Notification {
     notification
 }
 
+#[cfg(target_os = "linux")]
+static PORTAL_NOTIFICATION_ID: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(target_os = "linux")]
+type FlatpakNotificationAction = Box<dyn FnOnce() + Send>;
+
+#[cfg(target_os = "linux")]
+pub(crate) fn send_flatpak_notification(
+    title: &str,
+    body: &str,
+    action: Option<(&str, FlatpakNotificationAction)>,
+) -> Result<(), String> {
+    use ashpd::desktop::notification::{Button, Notification, NotificationProxy, Priority};
+    use futures_util::StreamExt;
+
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    let title = title.to_string();
+    let body = body.to_string();
+    let action = action.map(|(label, callback)| (label.to_string(), callback));
+
+    runtime.block_on(async move {
+        let proxy = NotificationProxy::new()
+            .await
+            .map_err(|error| error.to_string())?;
+        let id = format!(
+            "connected-{}",
+            PORTAL_NOTIFICATION_ID.fetch_add(1, Ordering::Relaxed)
+        );
+        let mut notification = Notification::new(&title)
+            .body(body.as_str())
+            .priority(Priority::High);
+        let mut actions = if let Some((label, _)) = &action {
+            notification = notification
+                .default_action("default")
+                .button(Button::new(label, "default"));
+            Some(Box::pin(
+                proxy
+                    .receive_action_invoked()
+                    .await
+                    .map_err(|error| error.to_string())?,
+            ))
+        } else {
+            None
+        };
+        proxy
+            .add_notification(&id, notification)
+            .await
+            .map_err(|error| error.to_string())?;
+        if let (Some(stream), Some((_, callback))) = (actions.as_mut(), action) {
+            while let Some(invoked) = stream.next().await {
+                if invoked.id() == id && invoked.name() == "default" {
+                    callback();
+                    break;
+                }
+            }
+        }
+        Ok(())
+    })
+}
+
 /// Add a notification to the in-app toast stack.
 ///
 /// This is the fallback whenever a system notification cannot be delivered:
@@ -970,6 +1033,14 @@ pub fn add_notification(title: &str, message: &str, icon: &'static str) {
                     add_in_app_notification(&fallback_title, &fallback_message, icon);
                     return;
                 }
+            }
+            #[cfg(target_os = "linux")]
+            if connected_core::update::is_installed_via_flatpak() {
+                if let Err(e) = send_flatpak_notification(&summary, &body, None) {
+                    tracing::warn!("Failed to show portal notification: {}", e);
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
+                }
+                return;
             }
             if let Err(e) = system_notification()
                 .summary(&summary)
@@ -1042,6 +1113,22 @@ pub fn add_open_file_notification(
                     add_in_app_notification(&fallback_title, &fallback_message, icon);
                     return;
                 }
+            }
+            #[cfg(target_os = "linux")]
+            if connected_core::update::is_installed_via_flatpak() {
+                let action_path = path.clone();
+                if let Err(e) = send_flatpak_notification(
+                    &summary,
+                    &body,
+                    Some((
+                        "Open file",
+                        Box::new(move || open_file_with_system(&action_path)),
+                    )),
+                ) {
+                    tracing::warn!("Failed to show portal notification: {}", e);
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
+                }
+                return;
             }
             match system_notification()
                 .summary(&summary)
@@ -1122,6 +1209,18 @@ pub fn add_actionable_notification(title: &str, message: &str, icon: &'static st
                     add_in_app_notification(&fallback_title, &fallback_message, icon);
                     return;
                 }
+            }
+            #[cfg(target_os = "linux")]
+            if connected_core::update::is_installed_via_flatpak() {
+                if let Err(e) = send_flatpak_notification(
+                    &summary,
+                    &body,
+                    Some(("Open Connected", Box::new(crate::ipc::send_wakeup_signal))),
+                ) {
+                    tracing::warn!("Failed to show portal notification: {}", e);
+                    add_in_app_notification(&fallback_title, &fallback_message, icon);
+                }
+                return;
             }
             match system_notification()
                 .summary(&summary)

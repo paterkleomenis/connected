@@ -55,6 +55,8 @@ mpris = "2.0"
 ashpd = { version = "0.14", default-features = false, features = [
   "async-io",
   "background",
+  "clipboard",
+  "notification",
   "remote_desktop",
   "screencast",
 ] }

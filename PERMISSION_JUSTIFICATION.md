@@ -2,7 +2,7 @@
 
 **App Name:** Connected  
 **Package:** com.connected.app.sync  
-**Version:** 3.6.2  
+**Version:** 3.6.3  
 **Date:** 2026-12-30
 
 ---
