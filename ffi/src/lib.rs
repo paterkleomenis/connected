@@ -693,6 +693,13 @@ impl From<connected_core::DeviceType> for DeviceType {
     }
 }
 
+fn capabilities_to_ffi(capabilities: &connected_core::DeviceCapabilities) -> Vec<String> {
+    capabilities
+        .iter()
+        .map(|capability| capability.as_str().to_string())
+        .collect()
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DiscoveredDevice {
     pub id: String,
@@ -700,6 +707,10 @@ pub struct DiscoveredDevice {
     pub ip: String,
     pub port: u16,
     pub device_type: DeviceType,
+    /// Node role: "server", "desktop", "mobile", or "unknown".
+    pub role: String,
+    /// Advertised capability names (display hints; servers enforce grants).
+    pub capabilities: Vec<String>,
 }
 
 impl From<Device> for DiscoveredDevice {
@@ -710,8 +721,123 @@ impl From<Device> for DiscoveredDevice {
             ip: d.ip.to_string(),
             port: d.port,
             device_type: d.device_type.into(),
+            role: d.role.as_str().to_string(),
+            capabilities: capabilities_to_ffi(&d.capabilities),
         }
     }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NodeInfoFfi {
+    pub protocol_version: u32,
+    pub device_id: String,
+    pub device_name: String,
+    pub app_version: String,
+    pub role: String,
+    pub capabilities: Vec<String>,
+    /// Effective capabilities granted to this client by the peer.
+    pub granted: Vec<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ShareSummaryFfi {
+    pub id: String,
+    pub name: String,
+    pub mode: String,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ServerStatusFfi {
+    pub server_name: String,
+    pub version: String,
+    pub uptime_secs: u64,
+    pub inbox_files: u64,
+    pub inbox_bytes: u64,
+    pub storage_total_bytes: Option<u64>,
+    pub storage_available_bytes: Option<u64>,
+    pub active_transfers: u64,
+    pub trusted_devices: u64,
+    pub shares: Vec<ShareSummaryFfi>,
+    pub warnings: Vec<String>,
+}
+
+impl From<connected_core::ServerStatus> for ServerStatusFfi {
+    fn from(status: connected_core::ServerStatus) -> Self {
+        Self {
+            server_name: status.server_name,
+            version: status.version,
+            uptime_secs: status.uptime_secs,
+            inbox_files: status.inbox_files,
+            inbox_bytes: status.inbox_bytes,
+            storage_total_bytes: status.storage_total_bytes,
+            storage_available_bytes: status.storage_available_bytes,
+            active_transfers: status.active_transfers,
+            trusted_devices: status.trusted_devices,
+            shares: status
+                .shares
+                .into_iter()
+                .map(|share| ShareSummaryFfi {
+                    id: share.id,
+                    name: share.name,
+                    mode: share.mode.as_str().to_string(),
+                    available: share.available,
+                })
+                .collect(),
+            warnings: status.warnings,
+        }
+    }
+}
+
+/// Fetch authenticated role/capabilities/effective grants from a trusted node.
+#[uniffi::export]
+pub fn get_node_info(
+    device_id: String,
+    target_ip: String,
+    target_port: u16,
+) -> Result<NodeInfoFfi, ConnectedFfiError> {
+    let client = get_client()?;
+    let ip: IpAddr = target_ip
+        .parse()
+        .map_err(|_| ConnectedFfiError::InvalidArgument {
+            msg: "Invalid IP".into(),
+        })?;
+    let info = get_runtime().block_on(async {
+        client
+            .fetch_node_info_for_device(&device_id, ip, target_port)
+            .await
+    })?;
+    Ok(NodeInfoFfi {
+        protocol_version: info.protocol_version,
+        device_id: info.device_id,
+        device_name: info.device_name,
+        app_version: info.app_version,
+        role: info.role.as_str().to_string(),
+        capabilities: capabilities_to_ffi(&info.capabilities),
+        granted: capabilities_to_ffi(&info.granted),
+    })
+}
+
+/// Fetch the server status screen from a trusted server peer. Requires the
+/// server to grant `status.read` to this device.
+#[uniffi::export]
+pub fn get_server_status(
+    device_id: String,
+    target_ip: String,
+    target_port: u16,
+) -> Result<ServerStatusFfi, ConnectedFfiError> {
+    let client = get_client()?;
+    let ip: IpAddr = target_ip
+        .parse()
+        .map_err(|_| ConnectedFfiError::InvalidArgument {
+            msg: "Invalid IP".into(),
+        })?;
+    let status = get_runtime().block_on(async {
+        client
+            .fetch_server_status_for_device(&device_id, ip, target_port)
+            .await
+    })?;
+    Ok(status.into())
 }
 
 #[derive(Debug, Clone, uniffi::Record)]

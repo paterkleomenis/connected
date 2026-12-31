@@ -229,7 +229,7 @@ private struct DeviceRow: View {
             // Top row: Device info and action buttons (matching Android DeviceItem)
             HStack(spacing: 12) {
                 // Device icon
-                Image(systemName: iconName(for: device.deviceType, name: device.name))
+                Image(systemName: device.role == "server" ? "server.rack" : iconName(for: device.deviceType, name: device.name))
                     .font(.title3)
                     .foregroundStyle(GlassTheme.primary(for: colorScheme))
                     .frame(width: 24, height: 24)
@@ -248,7 +248,7 @@ private struct DeviceRow: View {
                     }
 
                     if isTrusted {
-                        Label("Trusted", systemImage: "checkmark.shield.fill")
+                        Label("Trusted · \(roleLabel)", systemImage: "checkmark.shield.fill")
                             .font(.caption2)
                             .foregroundStyle(GlassTheme.success)
                     }
@@ -280,12 +280,18 @@ private struct DeviceRow: View {
                             if hasPendingShare {
                                 Button("Send Queued Share", action: onSendPendingShare)
                             }
-                            Button("Share Clipboard", action: onShareClipboard)
-                            Button("Browse Files", action: onBrowse)
-                            Button("Request Contacts", action: onRequestContacts)
-                            if device.deviceType != .ios {
-                                Button("Request Conversations", action: onRequestConversations)
-                                Button("Request Call Log", action: onRequestCallLog)
+                            if device.capabilities.contains("clipboard") {
+                                Button("Share Clipboard", action: onShareClipboard)
+                            }
+                            if device.capabilities.contains("shares.read") || device.capabilities.contains("inbox.read") {
+                                Button("Browse Files", action: onBrowse)
+                            }
+                            if device.capabilities.contains("telephony") {
+                                Button("Request Contacts", action: onRequestContacts)
+                                if device.deviceType != .ios {
+                                    Button("Request Conversations", action: onRequestConversations)
+                                    Button("Request Call Log", action: onRequestCallLog)
+                                }
                             }
                             Button("Unpair", role: .destructive, action: onUnpair)
                         } label: {
@@ -348,8 +354,8 @@ private struct DeviceRow: View {
             }
             .padding(.vertical, 12)
 
-            // Media Controls row (below device info) for trusted devices
-            if isTrusted && isMediaControlEnabled {
+            // Media Controls row (below device info) for trusted devices that advertise media control
+            if isTrusted && isMediaControlEnabled && device.capabilities.contains("media") {
                 Divider()
                     .overlay(GlassTheme.outlineVariant(for: colorScheme).opacity(0.5))
 
@@ -369,6 +375,26 @@ private struct DeviceRow: View {
             }
         }
         .glassCard(padding: 12)
+    }
+
+    private var roleLabel: String {
+        let role: String
+        switch device.role.lowercased() {
+        case "server": role = "Server"
+        case "desktop": role = "Desktop"
+        case "mobile": role = "Mobile"
+        default: role = ""
+        }
+        let os: String
+        switch device.deviceType {
+        case .android: os = "Android"
+        case .ios: os = "iOS"
+        case .linux: os = "Linux"
+        case .windows: os = "Windows"
+        case .macOs: os = "macOS"
+        default: os = "Unknown"
+        }
+        return role.isEmpty ? os : "\(role) · \(os)"
     }
 
     private func mediaButton(systemImage: String, label: String, command: MediaCommand) -> some View {

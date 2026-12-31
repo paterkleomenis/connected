@@ -1,23 +1,30 @@
 //! Headless Connected daemon runtime and IPC request handling.
 
+use crate::grants::{
+    GrantsStore, OPTIONAL_GRANTS, effective_server_grants, validate_optional_grants,
+};
 use crate::history::{load_history, save_history, trim_transfers};
 use crate::hooks::{HookEvent, HookRunner};
 use crate::ipc::{
-    DeviceInfo, ErrorCode, EventEnvelope, IPC_PROTOCOL_VERSION, PAIRING_REQUEST_TTL_SECS,
-    PairingApproved, PairingOperation, PairingRequestInfo, PairingStart, PairingState,
-    PairingTarget, Request, Response, StatusInfo, TransferDirection, TransferInfo, TransferStatus,
-    error,
+    DeviceInfo, ErrorCode, EventEnvelope, GrantInfo, IPC_PROTOCOL_VERSION,
+    PAIRING_REQUEST_TTL_SECS, PairingApproved, PairingOperation, PairingRequestInfo, PairingStart,
+    PairingState, PairingTarget, Request, Response, StatusInfo, TransferDirection, TransferInfo,
+    TransferStatus, error,
 };
 use crate::paths::{RuntimeContext, RuntimeOverrides, resolve_context};
+use crate::shares::{ResolvedShare, ServerFilesystemProvider, resolve_shares};
 use crate::transport::{IpcConnection, acquire_instance_lock, bind_ipc_listener, verify_peer_uid};
 use anyhow::{Context, Result, bail};
-use connected_core::{ConnectedClient, ConnectedEvent, Device, DeviceType};
+use connected_core::{
+    ConnectedClient, ConnectedEvent, Device, DeviceCapabilities, DeviceCapability, DeviceRole,
+    DeviceType, NodeInfo, ServerRequest, ServerResponse, ServerRpcProvider, ServerStatus,
+};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::net::UnixStream;
 use tokio::sync::{broadcast, watch};
@@ -86,6 +93,33 @@ struct Shared {
     hooks: HookRunner,
     shutdown_tx: watch::Sender<bool>,
     history_limit: usize,
+    grants: Arc<GrantsStore>,
+    shares: Vec<ResolvedShare>,
+}
+
+struct DaemonServerRpc {
+    shared: Weak<Shared>,
+}
+
+impl ServerRpcProvider for DaemonServerRpc {
+    fn handle_server_request(
+        &self,
+        peer_fingerprint: &str,
+        request: ServerRequest,
+    ) -> ServerResponse {
+        let Some(shared) = self.shared.upgrade() else {
+            return ServerResponse::error("daemon is shutting down");
+        };
+        match request {
+            ServerRequest::NodeInfo => ServerResponse::NodeInfo {
+                info: shared.node_info_for(peer_fingerprint),
+            },
+            ServerRequest::Status => match shared.server_status_for(peer_fingerprint) {
+                Ok(status) => ServerResponse::Status { status },
+                Err(message) => ServerResponse::error(message),
+            },
+        }
+    }
 }
 
 struct SocketCleanup {
@@ -198,21 +232,36 @@ pub async fn run(args: DaemonArgs) -> Result<()> {
     let name = config.resolved_name();
     let port = config.resolved_port();
     let bind = config.resolved_bind();
+    let shares = resolve_shares(&context.paths.config_dir, &config.shares);
+    for share in &shares {
+        if let Some(warning) = &share.warning {
+            warn!("{warning}");
+        }
+    }
+    let mut server_capabilities = DeviceCapabilities::for_role(DeviceRole::Server);
+    if shares.iter().any(|share| share.root.is_some()) {
+        server_capabilities.insert(DeviceCapability::SharesRead);
+    }
+    let grants = Arc::new(GrantsStore::load(paths.state_dir.join("grants.json")));
 
-    info!(name = %name, port, bind = %bind, "starting connectedd");
+    info!(name = %name, port, bind = %bind, role = "server", "starting connectedd");
     let client = if bind.is_unspecified() {
-        ConnectedClient::new_with_bind_all(
+        ConnectedClient::new_with_bind_all_identity(
             name,
             DeviceType::Linux,
+            DeviceRole::Server,
+            server_capabilities.clone(),
             port,
             Some(paths.core_storage.clone()),
         )
         .await
         .context("failed to initialize Connected core")?
     } else {
-        ConnectedClient::new_with_bind_ip(
+        ConnectedClient::new_with_bind_ip_identity(
             name,
             DeviceType::Linux,
+            DeviceRole::Server,
+            server_capabilities.clone(),
             port,
             bind,
             bind,
@@ -248,8 +297,21 @@ pub async fn run(args: DaemonArgs) -> Result<()> {
         hooks: HookRunner::new(config.hooks.clone()),
         shutdown_tx,
         history_limit: config.resolved_history_limit(),
+        grants,
+        shares,
         context,
     });
+
+    client.register_server_rpc_provider(Arc::new(DaemonServerRpc {
+        shared: Arc::downgrade(&shared),
+    }));
+    let filesystem_provider = ServerFilesystemProvider::new(
+        paths.inbox.clone(),
+        shared.shares.clone(),
+        shared.grants.clone(),
+    )
+    .map_err(|error| anyhow::anyhow!("failed to initialize share provider: {error}"))?;
+    client.register_filesystem_provider(Box::new(filesystem_provider));
 
     let listener = bind_ipc_listener(&paths.socket_path)?;
     // Only remove the socket we successfully bound. A failed bind (for
@@ -465,6 +527,13 @@ impl Shared {
             Request::ApprovePairing { fingerprint } => self.approve_pairing(fingerprint).await,
             Request::RejectPairing { fingerprint } => self.reject_pairing(fingerprint).await,
             Request::Unpair { selector } => self.unpair(selector).await,
+            Request::ListGrants => Ok(Response::Grants(self.list_grants())),
+            Request::SetGrants {
+                selector,
+                capabilities,
+            } => self.set_grants(selector, capabilities),
+            Request::RemoteNodeInfo { selector } => self.remote_node_info(selector).await,
+            Request::RemoteStatus { selector } => self.remote_status(selector).await,
             Request::StartSend {
                 selector,
                 address,
@@ -512,6 +581,12 @@ impl Shared {
             version: env!("CARGO_PKG_VERSION").to_string(),
             protocol_version: IPC_PROTOCOL_VERSION,
             local_name: local.name,
+            role: local.role.as_str().to_string(),
+            capabilities: local
+                .capabilities
+                .iter()
+                .map(|capability| capability.as_str().to_string())
+                .collect(),
             device_id: local.id,
             fingerprint: self.client.get_fingerprint(),
             port: local.port,
@@ -556,6 +631,12 @@ impl Shared {
                 id: device.id.clone(),
                 name: device.name.clone(),
                 device_type: device.device_type.as_str().to_string(),
+                role: device.role.as_str().to_string(),
+                capabilities: device
+                    .capabilities
+                    .iter()
+                    .map(|capability| capability.as_str().to_string())
+                    .collect(),
                 online: true,
                 trusted: peer.is_some(),
                 ip: ip.map(|ip| ip.to_string()),
@@ -578,6 +659,8 @@ impl Shared {
                 id: id.clone(),
                 name: peer.name.clone().unwrap_or_else(|| id.clone()),
                 device_type: "Unknown".to_string(),
+                role: "unknown".to_string(),
+                capabilities: Vec::new(),
                 online: false,
                 trusted: true,
                 ip: None,
@@ -652,6 +735,172 @@ impl Shared {
             )),
             _ => Err(ambiguous_selector(selector, &prefix_matches)),
         }
+    }
+
+    fn node_info_for(&self, peer_fingerprint: &str) -> NodeInfo {
+        let local = self.client.local_device();
+        let granted = effective_server_grants(&self.grants.effective_optional(peer_fingerprint));
+        NodeInfo {
+            protocol_version: connected_core::server::SERVER_RPC_VERSION,
+            device_id: local.id,
+            device_name: local.name,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            role: local.role,
+            capabilities: local.capabilities,
+            granted,
+        }
+    }
+
+    fn server_status_for(
+        &self,
+        peer_fingerprint: &str,
+    ) -> std::result::Result<ServerStatus, String> {
+        if !self
+            .grants
+            .has_optional(peer_fingerprint, DeviceCapability::StatusRead)
+        {
+            return Err("Permission denied: status.read grant required".to_string());
+        }
+
+        let paths = &self.context.paths;
+        let (inbox_files, inbox_bytes) = inbox_stats(&paths.inbox);
+        let (storage_total_bytes, storage_available_bytes) = disk_space(&paths.inbox)
+            .map(|(total, available)| (Some(total), Some(available)))
+            .unwrap_or((None, None));
+        let active_transfers = self
+            .model
+            .lock()
+            .transfers
+            .iter()
+            .filter(|transfer| transfer.status == TransferStatus::Active)
+            .count() as u64;
+        let trusted_devices = self.client.get_trusted_peers().len() as u64;
+        let local = self.client.local_device();
+
+        let mut warnings = Vec::new();
+        let mut shares = Vec::new();
+        if self
+            .grants
+            .has_optional(peer_fingerprint, DeviceCapability::SharesRead)
+        {
+            for share in &self.shares {
+                if let Some(warning) = &share.warning {
+                    warnings.push(warning.clone());
+                }
+                shares.push(share.summary());
+            }
+        }
+        if let (Some(total), Some(available)) = (storage_total_bytes, storage_available_bytes)
+            && total > 0
+            && available.saturating_mul(100) / total < 5
+        {
+            warnings.push(format!(
+                "low disk space: {} available of {}",
+                available, total
+            ));
+        }
+
+        Ok(ServerStatus {
+            server_name: local.name,
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            uptime_secs: self.started_instant.elapsed().as_secs(),
+            inbox_files,
+            inbox_bytes,
+            storage_total_bytes,
+            storage_available_bytes,
+            active_transfers,
+            trusted_devices,
+            shares,
+            warnings,
+        })
+    }
+
+    fn grant_info_for_peer(&self, peer: &connected_core::PeerInfo) -> GrantInfo {
+        let optional = self.grants.effective_optional(&peer.fingerprint);
+        GrantInfo {
+            device_id: peer
+                .device_id
+                .clone()
+                .unwrap_or_else(|| peer.fingerprint.clone()),
+            name: peer
+                .name
+                .clone()
+                .unwrap_or_else(|| "Unknown device".to_string()),
+            fingerprint: peer.fingerprint.clone(),
+            grants: optional
+                .iter()
+                .map(|capability| capability.as_str().to_string())
+                .collect(),
+            file_transfer: true,
+        }
+    }
+
+    fn list_grants(&self) -> Vec<GrantInfo> {
+        let mut grants: Vec<_> = self
+            .client
+            .get_trusted_peers()
+            .iter()
+            .map(|peer| self.grant_info_for_peer(peer))
+            .collect();
+        grants.sort_by_key(|grant| grant.name.to_lowercase());
+        grants
+    }
+
+    fn set_grants(&self, selector: String, capabilities: Vec<String>) -> HandlerResult {
+        let device = self.resolve_selector(&selector, true)?;
+        let fingerprint = device.fingerprint.clone().ok_or_else(|| {
+            Failure::new(
+                ErrorCode::NotTrusted,
+                format!("device '{}' is not trusted", device.name),
+            )
+        })?;
+        let peer = self
+            .client
+            .get_trusted_peers()
+            .into_iter()
+            .find(|peer| {
+                peer.fingerprint == fingerprint
+                    && peer.device_id.as_deref() == Some(device.id.as_str())
+            })
+            .ok_or_else(|| {
+                Failure::new(
+                    ErrorCode::NotTrusted,
+                    format!(
+                        "device '{}' has no unambiguous trusted identity",
+                        device.name
+                    ),
+                )
+            })?;
+        let mut parsed = DeviceCapabilities::new();
+        for raw in &capabilities {
+            let capability: DeviceCapability = raw.parse().map_err(|_| {
+                Failure::new(
+                    ErrorCode::BadRequest,
+                    format!(
+                        "unknown capability '{raw}' (allowed: {})",
+                        OPTIONAL_GRANTS
+                            .iter()
+                            .map(|capability| capability.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                )
+            })?;
+            parsed.insert(capability);
+        }
+        validate_optional_grants(&parsed)
+            .map_err(|error| Failure::new(ErrorCode::BadRequest, format!("{error:#}")))?;
+        self.grants
+            .set(&fingerprint, peer.device_id.clone(), parsed)
+            .map_err(|error| {
+                Failure::new(
+                    ErrorCode::Internal,
+                    format!("failed to persist grants: {error:#}"),
+                )
+            })?;
+        let info = self.grant_info_for_peer(&peer);
+        self.emit("device.grants_updated", json!(info));
+        Ok(Response::GrantsUpdated(info))
     }
 
     fn list_pairing_requests(&self) -> HandlerResult {
@@ -1010,6 +1259,12 @@ impl Shared {
                     format!("failed to unpair device: {error}"),
                 )
             })?;
+        if let Err(error) = self.grants.remove_fingerprint(&fingerprint) {
+            warn!("failed to remove grants for {fingerprint}: {error:#}");
+        }
+        if let Err(error) = self.grants.remove_device(&device.id) {
+            warn!("failed to remove grants for {}: {error:#}", device.id);
+        }
         self.emit(
             "device.unpaired",
             json!({
@@ -1029,6 +1284,78 @@ impl Shared {
             device_id: Some(device.id),
             name: device.name,
         })
+    }
+
+    fn resolve_online_trusted(
+        &self,
+        selector: &str,
+    ) -> std::result::Result<(DeviceInfo, IpAddr, u16), Failure> {
+        let device = self.resolve_selector(selector, true)?;
+        if !device.trusted || device.fingerprint.is_none() {
+            return Err(Failure::new(
+                ErrorCode::NotTrusted,
+                format!("device '{}' is not trusted", device.name),
+            ));
+        }
+        let ip = device
+            .ip
+            .as_deref()
+            .and_then(|ip| ip.parse::<IpAddr>().ok())
+            .ok_or_else(|| {
+                Failure::new(
+                    ErrorCode::Offline,
+                    format!("device '{}' is not currently reachable", device.name),
+                )
+            })?;
+        let port = device
+            .port
+            .filter(|port| *port != 0)
+            .ok_or_else(|| Failure::new(ErrorCode::Offline, "device has no usable port"))?;
+        Ok((device, ip, port))
+    }
+
+    fn map_remote_rpc_error(error: connected_core::ConnectedError) -> Failure {
+        match error {
+            connected_core::ConnectedError::PeerNotTrusted
+            | connected_core::ConnectedError::IdentityMismatch => {
+                Failure::new(ErrorCode::NotTrusted, "device is not trusted".to_string())
+            }
+            connected_core::ConnectedError::Protocol(message)
+                if message.to_ascii_lowercase().contains("permission denied") =>
+            {
+                Failure::new(ErrorCode::NotTrusted, message)
+            }
+            connected_core::ConnectedError::Protocol(message) => {
+                Failure::new(ErrorCode::Internal, message)
+            }
+            connected_core::ConnectedError::Timeout(_)
+            | connected_core::ConnectedError::Connection(_)
+            | connected_core::ConnectedError::QuicConnect(_)
+            | connected_core::ConnectedError::QuicConnection(_) => {
+                Failure::new(ErrorCode::Offline, format!("server RPC failed: {error}"))
+            }
+            other => Failure::new(ErrorCode::Internal, format!("server RPC failed: {other}")),
+        }
+    }
+
+    async fn remote_node_info(&self, selector: String) -> HandlerResult {
+        let (device, ip, port) = self.resolve_online_trusted(&selector)?;
+        let info = self
+            .client
+            .fetch_node_info_for_device(&device.id, ip, port)
+            .await
+            .map_err(Self::map_remote_rpc_error)?;
+        Ok(Response::RemoteNodeInfo(info))
+    }
+
+    async fn remote_status(&self, selector: String) -> HandlerResult {
+        let (device, ip, port) = self.resolve_online_trusted(&selector)?;
+        let status = self
+            .client
+            .fetch_server_status_for_device(&device.id, ip, port)
+            .await
+            .map_err(Self::map_remote_rpc_error)?;
+        Ok(Response::RemoteStatus(status))
     }
 
     async fn start_send(
@@ -1470,6 +1797,12 @@ impl Shared {
                     id: device.id.clone(),
                     name: device.name.clone(),
                     device_type: device.device_type.as_str().to_string(),
+                    role: device.role.as_str().to_string(),
+                    capabilities: device
+                        .capabilities
+                        .iter()
+                        .map(|capability| capability.as_str().to_string())
+                        .collect(),
                     online: true,
                     trusted: false,
                     ip: ip.map(|ip| ip.to_string()),
@@ -1562,6 +1895,9 @@ impl Shared {
             model
                 .pairing_requests
                 .retain(|_, request| request.device_id != device_id);
+        }
+        if let Err(error) = self.grants.remove_device(&device_id) {
+            warn!("failed to remove grants for remotely unpaired {device_id}: {error:#}");
         }
         let fingerprint = self
             .client
@@ -1765,6 +2101,61 @@ fn ambiguous_selector(selector: &str, matches: &[DeviceInfo]) -> Failure {
 
 fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
+}
+
+fn inbox_stats(root: &Path) -> (u64, u64) {
+    const MAX_VISITED: u64 = 50_000;
+    let mut stack = vec![root.to_path_buf()];
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    let mut visited = 0u64;
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > MAX_VISITED {
+                return (files, bytes);
+            }
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                stack.push(entry.path());
+            } else if file_type.is_file()
+                && let Ok(metadata) = entry.metadata()
+            {
+                files += 1;
+                bytes = bytes.saturating_add(metadata.len());
+            }
+        }
+    }
+    (files, bytes)
+}
+
+fn disk_space(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    #[allow(unsafe_code)]
+    let mut stats: libc::statvfs = unsafe { std::mem::zeroed() };
+    #[allow(unsafe_code)]
+    let result = unsafe { libc::statvfs(path.as_ptr(), &mut stats) };
+    if result != 0 {
+        return None;
+    }
+    let fragment = if stats.f_frsize > 0 {
+        stats.f_frsize as u64
+    } else {
+        stats.f_bsize as u64
+    };
+    Some((
+        (stats.f_blocks as u64).saturating_mul(fragment),
+        (stats.f_bavail as u64).saturating_mul(fragment),
+    ))
 }
 
 fn safe_inbox_destination(inbox: &Path, filename: &str) -> Option<PathBuf> {

@@ -193,6 +193,7 @@ struct TransportHandlers {
     file_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
     fs_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
     input_stream_tx: mpsc::Sender<InputStreamItem>,
+    node_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
 }
 
 impl ConnectionCache {
@@ -626,6 +627,7 @@ impl QuicTransport {
                 handlers.file_stream_tx,
                 handlers.fs_stream_tx,
                 handlers.input_stream_tx,
+                handlers.node_stream_tx,
                 local_id,
                 connection_cache,
                 key_store,
@@ -699,6 +701,7 @@ impl QuicTransport {
         file_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
         fs_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
         input_stream_tx: mpsc::Sender<InputStreamItem>,
+        node_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
         local_id: String,
         connection_cache: Arc<RwLock<ConnectionCache>>,
         key_store: Arc<RwLock<KeyStore>>,
@@ -749,6 +752,7 @@ impl QuicTransport {
             let f_tx = file_stream_tx.clone();
             let fs_tx = fs_stream_tx.clone();
             let input_tx = input_stream_tx.clone();
+            let node_tx = node_stream_tx.clone();
             let id = local_id.clone();
             let cache = connection_cache.clone();
             let ks = key_store.clone();
@@ -807,6 +811,7 @@ impl QuicTransport {
                                 f_tx,
                                 fs_tx,
                                 input_tx,
+                                node_tx,
                                 id,
                                 ks,
                             )
@@ -851,6 +856,7 @@ impl QuicTransport {
                 handlers.file_stream_tx,
                 handlers.fs_stream_tx,
                 handlers.input_stream_tx,
+                handlers.node_stream_tx,
                 local_id,
                 key_store,
             )
@@ -1410,12 +1416,17 @@ impl QuicTransport {
     /// Dedicated long-lived remote keyboard/pointer stream.
     pub const STREAM_TYPE_INPUT: u8 = 4;
 
+    /// Authenticated node/server RPC stream (NodeInfo/status for now).
+    pub const STREAM_TYPE_NODE: u8 = 5;
+
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_server(
         &self,
         message_tx: mpsc::Sender<(SocketAddr, String, Message, Option<SendStream>)>,
         file_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
         fs_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
         input_stream_tx: mpsc::Sender<InputStreamItem>,
+        node_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
     ) -> Result<()> {
         {
             let mut handlers = self.handlers.write();
@@ -1424,6 +1435,7 @@ impl QuicTransport {
                 file_stream_tx: file_stream_tx.clone(),
                 fs_stream_tx: fs_stream_tx.clone(),
                 input_stream_tx: input_stream_tx.clone(),
+                node_stream_tx: node_stream_tx.clone(),
             });
         }
 
@@ -1447,6 +1459,7 @@ impl QuicTransport {
                 file_stream_tx,
                 fs_stream_tx,
                 input_stream_tx,
+                node_stream_tx,
                 local_id,
                 connection_cache,
                 key_store,
@@ -1490,6 +1503,7 @@ impl QuicTransport {
         file_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
         fs_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
         input_stream_tx: mpsc::Sender<InputStreamItem>,
+        node_stream_tx: mpsc::Sender<(String, SendStream, RecvStream)>,
         local_id: String,
         key_store: Arc<RwLock<KeyStore>>,
     ) -> Result<()> {
@@ -1624,6 +1638,12 @@ impl QuicTransport {
                             info!("Received Filesystem Stream from {}", fingerprint);
                             let _stream_permit = stream_permit;
                             let _ = fs_stream_tx.send((fingerprint.clone(), send, recv)).await;
+                        }
+
+                        Self::STREAM_TYPE_NODE => {
+                            info!("Received Node/Server RPC Stream from {}", fingerprint);
+                            let _stream_permit = stream_permit;
+                            let _ = node_stream_tx.send((fingerprint.clone(), send, recv)).await;
                         }
 
                         Self::STREAM_TYPE_INPUT => {

@@ -1,7 +1,9 @@
 use connected_core::error::is_transient_io_error;
 use connected_core::filesystem::FsEntry;
 use connected_core::telephony::{CallLogEntry, Contact, Conversation, SmsMessage};
-use connected_core::{Device, MediaState, UpdateInfo};
+use connected_core::{
+    Device, DeviceCapabilities, DeviceCapability, DeviceRole, MediaState, UpdateInfo,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -420,8 +422,16 @@ pub struct DeviceInfo {
     pub ip: String,
     pub port: u16,
     pub device_type: DeviceType,
+    pub role: DeviceRole,
+    pub capabilities: DeviceCapabilities,
     pub is_trusted: bool,
     pub is_pending: bool,
+}
+
+impl DeviceInfo {
+    pub fn supports(&self, capability: DeviceCapability) -> bool {
+        self.capabilities.contains(capability)
+    }
 }
 
 impl From<Device> for DeviceInfo {
@@ -432,6 +442,8 @@ impl From<Device> for DeviceInfo {
             ip: d.ip.to_string(),
             port: d.port,
             device_type: d.device_type,
+            role: d.role,
+            capabilities: d.capabilities,
             is_trusted: false,
             is_pending: false,
         }
@@ -624,6 +636,10 @@ pub struct SavedDeviceInfo {
     pub ip: String,
     pub port: u16,
     pub device_type: DeviceType,
+    #[serde(default)]
+    pub role: DeviceRole,
+    #[serde(default)]
+    pub capabilities: DeviceCapabilities,
 }
 
 pub fn get_devices_store() -> &'static Arc<Mutex<HashMap<String, DeviceInfo>>> {
@@ -1701,6 +1717,8 @@ mod tests {
             ip: "0.0.0.0".to_string(),
             port: 47634,
             device_type: DeviceType::Android,
+            role: DeviceRole::Mobile,
+            capabilities: DeviceCapabilities::for_role(DeviceRole::Mobile),
             is_trusted: true,
             is_pending: false,
         };
@@ -1710,6 +1728,8 @@ mod tests {
             ip: "10.146.96.99".to_string(),
             port: 41165,
             device_type: DeviceType::Android,
+            role: DeviceRole::Mobile,
+            capabilities: DeviceCapabilities::for_role(DeviceRole::Mobile),
             is_trusted: true,
             is_pending: false,
         };
@@ -1739,6 +1759,8 @@ mod tests {
             ip: "0.0.0.0".to_string(),
             port: 47634,
             device_type: DeviceType::Android,
+            role: DeviceRole::Mobile,
+            capabilities: DeviceCapabilities::for_role(DeviceRole::Mobile),
             is_trusted: true,
             is_pending: false,
         };
@@ -1748,6 +1770,8 @@ mod tests {
             ip: "10.146.96.99".to_string(),
             port: 41165,
             device_type: DeviceType::Android,
+            role: DeviceRole::Mobile,
+            capabilities: DeviceCapabilities::for_role(DeviceRole::Mobile),
             is_trusted: true,
             is_pending: false,
         };

@@ -506,6 +506,8 @@ fn spawn_event_loop(
                                 ip: d.ip.clone(),
                                 port: d.port,
                                 device_type: d.device_type,
+                                role: d.role,
+                                capabilities: d.capabilities.clone(),
                             },
                         );
                     }
@@ -1595,6 +1597,20 @@ async fn start_core(name: String) -> Option<Arc<ConnectedClient>> {
                                 ip: "0.0.0.0".to_string(),
                                 port: info.port,
                                 device_type: info.device_type,
+                                role: if info.role == connected_core::DeviceRole::Unknown {
+                                    connected_core::DeviceRole::from_device_type(info.device_type)
+                                } else {
+                                    info.role
+                                },
+                                capabilities: if info.capabilities.is_empty() {
+                                    connected_core::DeviceCapabilities::for_role(
+                                        connected_core::DeviceRole::from_device_type(
+                                            info.device_type,
+                                        ),
+                                    )
+                                } else {
+                                    info.capabilities.clone()
+                                },
                                 is_trusted: true,
                                 is_pending: false,
                             },

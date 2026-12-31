@@ -47,8 +47,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Show daemon identity, listening address, and current activity.
-    Status,
+    /// Show local daemon status, or a trusted server's status when a device is given.
+    Status {
+        /// Trusted server device name, ID, or unique ID prefix.
+        device: Option<String>,
+    },
     /// List discovered and trusted devices.
     Devices,
     /// Pair with another device, or wait for and approve incoming requests.
@@ -72,6 +75,11 @@ enum Command {
     Unpair {
         /// Device name, device ID, or unique ID prefix.
         selector: String,
+    },
+    /// List or replace optional server grants for trusted devices.
+    Grants {
+        #[command(subcommand)]
+        action: Option<GrantsAction>,
     },
     /// Send files or directories to a trusted online device.
     Send {
@@ -120,6 +128,20 @@ enum RequestsAction {
     Approve { fingerprint: String },
     /// Reject a pending request by fingerprint or unique fingerprint prefix.
     Reject { fingerprint: String },
+}
+
+#[derive(Debug, Subcommand)]
+enum GrantsAction {
+    /// List optional server grants for every trusted device.
+    List,
+    /// Replace a device's grants (status.read, shares.read, inbox.read).
+    Set {
+        /// Device name, device ID, or unique ID prefix.
+        selector: String,
+        /// Optional grants; file send/receive is implicit in being trusted.
+        #[arg(value_name = "CAPABILITY")]
+        capabilities: Vec<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -255,12 +277,15 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
         command => {
             let context = client_context(overrides)?;
             match command {
-                Command::Status => run_status(json, &context).await,
+                Command::Status { device } => run_status(json, &context, device).await,
                 Command::Devices => run_devices(json, &context).await,
                 Command::Requests { action } => {
                     run_requests(json, &context, action.unwrap_or(RequestsAction::List)).await
                 }
                 Command::Unpair { selector } => run_unpair(json, &context, selector).await,
+                Command::Grants { action } => {
+                    run_grants(json, &context, action.unwrap_or(GrantsAction::List)).await
+                }
                 Command::Send {
                     selector,
                     paths,
@@ -494,7 +519,24 @@ fn unexpected(response: Response) -> CliFailure {
     )
 }
 
-async fn run_status(json: bool, context: &ClientContext) -> Result<(), CliFailure> {
+async fn run_status(
+    json: bool,
+    context: &ClientContext,
+    device: Option<String>,
+) -> Result<(), CliFailure> {
+    if let Some(selector) = device {
+        return match context.call(Request::RemoteStatus { selector }).await? {
+            Response::RemoteStatus(status) => {
+                if json {
+                    print_json(&status)?;
+                } else {
+                    print_remote_status(&status);
+                }
+                Ok(())
+            }
+            other => Err(unexpected(other)),
+        };
+    }
     match context.call(Request::Status).await? {
         Response::Status(status) => {
             if json {
@@ -508,6 +550,49 @@ async fn run_status(json: bool, context: &ClientContext) -> Result<(), CliFailur
     }
 }
 
+fn print_remote_status(status: &connected_core::ServerStatus) {
+    println!("Server:     {} ({})", status.server_name, status.version);
+    println!("Uptime:     {}", human_duration(status.uptime_secs));
+    if let (Some(total), Some(available)) =
+        (status.storage_total_bytes, status.storage_available_bytes)
+    {
+        println!(
+            "Storage:    {} free of {}",
+            human_bytes(available),
+            human_bytes(total)
+        );
+    }
+    println!(
+        "Inbox:      {} file(s), {}",
+        status.inbox_files,
+        human_bytes(status.inbox_bytes)
+    );
+    println!(
+        "Activity:   {} active transfer(s), {} trusted device(s)",
+        status.active_transfers, status.trusted_devices
+    );
+    if status.shares.is_empty() {
+        println!("Shares:     none visible (status.read without shares.read, or no shares)");
+    } else {
+        println!("Shares:");
+        for share in &status.shares {
+            println!(
+                "  {}  {}  {}",
+                share.name,
+                share.mode.as_str(),
+                if share.available {
+                    "available"
+                } else {
+                    "unavailable"
+                }
+            );
+        }
+    }
+    for warning in &status.warnings {
+        println!("Warning:    {warning}");
+    }
+}
+
 fn print_status(status: &StatusInfo) {
     println!(
         "Daemon:     connectedd {} (IPC protocol {}, uptime {})",
@@ -516,6 +601,15 @@ fn print_status(status: &StatusInfo) {
         human_duration(status.uptime_secs)
     );
     println!("Device:     {} ({})", status.local_name, status.device_id);
+    println!(
+        "Role:       {} ({})",
+        status.role,
+        if status.capabilities.is_empty() {
+            "no advertised capabilities".to_string()
+        } else {
+            status.capabilities.join(", ")
+        }
+    );
     println!("Fingerprint: {}", status.fingerprint);
     println!(
         "Listening:  {} (UDP port {})",
@@ -563,6 +657,7 @@ fn print_devices(devices: &[DeviceInfo]) {
                 device.name.clone(),
                 short_id(&device.id, 12),
                 device.device_type.clone(),
+                device.role.clone(),
                 state.to_string(),
                 device.address.clone().unwrap_or_else(|| "-".to_string()),
                 device
@@ -574,7 +669,15 @@ fn print_devices(devices: &[DeviceInfo]) {
         })
         .collect();
     print_table(
-        &["NAME", "ID", "TYPE", "STATE", "ADDRESS", "FINGERPRINT"],
+        &[
+            "NAME",
+            "ID",
+            "TYPE",
+            "ROLE",
+            "STATE",
+            "ADDRESS",
+            "FINGERPRINT",
+        ],
         &rows,
     );
     if devices
@@ -898,6 +1001,79 @@ async fn run_unpair(
             Ok(())
         }
         other => Err(unexpected(other)),
+    }
+}
+
+fn print_grant_info(json: bool, info: &crate::ipc::GrantInfo) -> Result<(), CliFailure> {
+    if json {
+        print_json(info)?;
+    } else {
+        let grants = if info.grants.is_empty() {
+            "none (file transfer implicit)".to_string()
+        } else {
+            info.grants.join(", ")
+        };
+        println!("{}: {}", info.name, grants);
+    }
+    Ok(())
+}
+
+async fn run_grants(
+    json: bool,
+    context: &ClientContext,
+    action: GrantsAction,
+) -> Result<(), CliFailure> {
+    match action {
+        GrantsAction::List => match context.call(Request::ListGrants).await? {
+            Response::Grants(grants) => {
+                if json {
+                    print_json(&grants)?;
+                } else if grants.is_empty() {
+                    println!("No trusted devices.");
+                } else {
+                    let rows: Vec<Vec<String>> = grants
+                        .iter()
+                        .map(|grant| {
+                            vec![
+                                grant.name.clone(),
+                                short_id(&grant.device_id, 12),
+                                if grant.grants.is_empty() {
+                                    "-".to_string()
+                                } else {
+                                    grant.grants.join(", ")
+                                },
+                            ]
+                        })
+                        .collect();
+                    print_table(
+                        &[
+                            "DEVICE",
+                            "DEVICE ID",
+                            "OPTIONAL GRANTS (file transfer implicit)",
+                        ],
+                        &rows,
+                    );
+                    println!(
+                        "\nSet with `connected grants set <device> status.read shares.read inbox.read`."
+                    );
+                }
+                Ok(())
+            }
+            other => Err(unexpected(other)),
+        },
+        GrantsAction::Set {
+            selector,
+            capabilities,
+        } => match context
+            .call(Request::SetGrants {
+                selector,
+                capabilities,
+            })
+            .await?
+        {
+            Response::GrantsUpdated(info) => print_grant_info(json, &info),
+            other => Err(unexpected(other)),
+        },
     }
 }
 

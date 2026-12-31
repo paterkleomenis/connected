@@ -1,4 +1,4 @@
-use crate::device::{Device, DeviceType};
+use crate::device::{Device, DeviceCapabilities, DeviceRole, DeviceType};
 use crate::discovery::{DiscoveryEvent, DiscoveryService, DiscoverySource};
 use crate::error::{ConnectedError, Result};
 use crate::events::{ConnectedEvent, TransferDirection};
@@ -409,6 +409,7 @@ pub struct ConnectedClient {
     /// Track incoming pairing requests that are still valid for explicit trust.
     pending_pairing_requests: Arc<RwLock<PendingPairingRequestMap>>,
     fs_provider: Arc<RwLock<Option<Box<dyn crate::filesystem::FilesystemProvider>>>>,
+    server_rpc_provider: Arc<RwLock<Option<Arc<dyn crate::server::ServerRpcProvider>>>>,
     /// Global semaphore bounding concurrent filesystem stream handlers to prevent
     /// memory exhaustion when many peers issue large read requests simultaneously.
     fs_stream_semaphore: Arc<tokio::sync::Semaphore>,
@@ -446,6 +447,7 @@ impl ConnectedClient {
             local_ip,
             local_ip,
             storage_path,
+            None,
         )
         .await
     }
@@ -464,6 +466,7 @@ impl ConnectedClient {
             local_ip,
             local_ip,
             storage_path,
+            None,
         )
         .await
     }
@@ -484,6 +487,31 @@ impl ConnectedClient {
             local_ip,
             bind_ip,
             storage_path,
+            None,
+        )
+        .await
+    }
+
+    /// Like [`Self::new_with_bind_all`], but advertises explicit node role and
+    /// capabilities (used by the headless server daemon).
+    pub async fn new_with_bind_all_identity(
+        device_name: String,
+        device_type: DeviceType,
+        role: DeviceRole,
+        capabilities: DeviceCapabilities,
+        port: u16,
+        storage_path: Option<PathBuf>,
+    ) -> Result<Arc<Self>> {
+        let local_ip = get_local_ip().unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        let bind_ip = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+        Self::new_with_ip_and_bind(
+            device_name,
+            device_type,
+            port,
+            local_ip,
+            bind_ip,
+            storage_path,
+            Some((role, capabilities)),
         )
         .await
     }
@@ -503,10 +531,37 @@ impl ConnectedClient {
             local_ip,
             bind_ip,
             storage_path,
+            None,
         )
         .await
     }
 
+    /// Like [`Self::new_with_bind_ip`], but advertises explicit node role and
+    /// capabilities (used by the headless server daemon).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn new_with_bind_ip_identity(
+        device_name: String,
+        device_type: DeviceType,
+        role: DeviceRole,
+        capabilities: DeviceCapabilities,
+        port: u16,
+        local_ip: IpAddr,
+        bind_ip: IpAddr,
+        storage_path: Option<PathBuf>,
+    ) -> Result<Arc<Self>> {
+        Self::new_with_ip_and_bind(
+            device_name,
+            device_type,
+            port,
+            local_ip,
+            bind_ip,
+            storage_path,
+            Some((role, capabilities)),
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn new_with_ip_and_bind(
         device_name: String,
         device_type: DeviceType,
@@ -514,6 +569,7 @@ impl ConnectedClient {
         local_ip: IpAddr,
         bind_ip: IpAddr,
         storage_path: Option<PathBuf>,
+        identity: Option<(DeviceRole, DeviceCapabilities)>,
     ) -> Result<Arc<Self>> {
         init_rustls_provider();
 
@@ -583,6 +639,10 @@ impl ConnectedClient {
 
         // 2. Initialize Device Info
         let local_device = Device::new(device_id, device_name, local_ip, actual_port, device_type);
+        let local_device = match identity {
+            Some((role, capabilities)) => local_device.with_identity(role, capabilities),
+            None => local_device,
+        };
         let local_name = Arc::new(RwLock::new(local_device.name.clone()));
 
         // 3. Initialize Discovery (mDNS)
@@ -609,6 +669,7 @@ impl ConnectedClient {
             pending_handshakes: Arc::new(RwLock::new(HashMap::new())),
             pending_pairing_requests: Arc::new(RwLock::new(HashMap::new())),
             fs_provider: Arc::new(RwLock::new(None)),
+            server_rpc_provider: Arc::new(RwLock::new(None)),
             fs_stream_semaphore: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_FS_STREAMS)),
             approved_batches: Arc::new(RwLock::new(HashMap::new())),
             notified_unpairs: Arc::new(RwLock::new(HashSet::new())),
@@ -641,6 +702,171 @@ impl ConnectedClient {
         }
 
         Ok(client)
+    }
+
+    /// Register the handler for authenticated node/server RPC requests. The
+    /// daemon registers its scoped status/share provider here; desktop/mobile
+    /// nodes leave it unset.
+    pub fn register_server_rpc_provider(
+        &self,
+        provider: Arc<dyn crate::server::ServerRpcProvider>,
+    ) {
+        *self.server_rpc_provider.write() = Some(provider);
+    }
+
+    /// Fetch authenticated role/capability/grant information from a trusted
+    /// peer. Unlike mDNS TXT hints, this response is bound to the verified TLS
+    /// peer identity.
+    pub async fn fetch_node_info(
+        &self,
+        target_ip: IpAddr,
+        target_port: u16,
+    ) -> Result<crate::server::NodeInfo> {
+        let expected = self
+            .expected_fingerprint_for_endpoint(target_ip, target_port)
+            .filter(|fingerprint| self.key_store.read().is_trusted(fingerprint))
+            .ok_or(ConnectedError::PeerNotTrusted)?;
+        self.fetch_node_info_pinned(&expected, target_ip, target_port)
+            .await
+    }
+
+    /// Fetch authenticated node info for a trusted device by ID and endpoint,
+    /// without relying on discovery to bind the address to a fingerprint.
+    pub async fn fetch_node_info_for_device(
+        &self,
+        device_id: &str,
+        target_ip: IpAddr,
+        target_port: u16,
+    ) -> Result<crate::server::NodeInfo> {
+        let expected = self.trusted_fingerprint_for_device(device_id)?;
+        self.fetch_node_info_pinned(&expected, target_ip, target_port)
+            .await
+    }
+
+    async fn fetch_node_info_pinned(
+        &self,
+        expected_fingerprint: &str,
+        target_ip: IpAddr,
+        target_port: u16,
+    ) -> Result<crate::server::NodeInfo> {
+        match self
+            .fetch_server_rpc(
+                expected_fingerprint,
+                target_ip,
+                target_port,
+                crate::server::ServerRequest::NodeInfo,
+            )
+            .await?
+        {
+            crate::server::ServerResponse::NodeInfo { info } => Ok(info),
+            other => Err(ConnectedError::Protocol(format!(
+                "unexpected server RPC response: {other:?}"
+            ))),
+        }
+    }
+
+    /// Fetch the server status screen data from a trusted server peer. The
+    /// server enforces the `status.read` grant and returns an error otherwise.
+    pub async fn fetch_server_status(
+        &self,
+        target_ip: IpAddr,
+        target_port: u16,
+    ) -> Result<crate::server::ServerStatus> {
+        let expected = self
+            .expected_fingerprint_for_endpoint(target_ip, target_port)
+            .filter(|fingerprint| self.key_store.read().is_trusted(fingerprint))
+            .ok_or(ConnectedError::PeerNotTrusted)?;
+        self.fetch_server_status_pinned(&expected, target_ip, target_port)
+            .await
+    }
+
+    /// Fetch trusted-server status by device ID, pinning the endpoint to that
+    /// device's stored TLS fingerprint.
+    pub async fn fetch_server_status_for_device(
+        &self,
+        device_id: &str,
+        target_ip: IpAddr,
+        target_port: u16,
+    ) -> Result<crate::server::ServerStatus> {
+        let expected = self.trusted_fingerprint_for_device(device_id)?;
+        self.fetch_server_status_pinned(&expected, target_ip, target_port)
+            .await
+    }
+
+    async fn fetch_server_status_pinned(
+        &self,
+        expected_fingerprint: &str,
+        target_ip: IpAddr,
+        target_port: u16,
+    ) -> Result<crate::server::ServerStatus> {
+        match self
+            .fetch_server_rpc(
+                expected_fingerprint,
+                target_ip,
+                target_port,
+                crate::server::ServerRequest::Status,
+            )
+            .await?
+        {
+            crate::server::ServerResponse::Status { status } => Ok(status),
+            other => Err(ConnectedError::Protocol(format!(
+                "unexpected server RPC response: {other:?}"
+            ))),
+        }
+    }
+
+    fn trusted_fingerprint_for_device(&self, device_id: &str) -> Result<String> {
+        let matches: Vec<_> = self
+            .key_store
+            .read()
+            .get_trusted_peers()
+            .into_iter()
+            .filter(|peer| peer.device_id.as_deref() == Some(device_id))
+            .collect();
+        match matches.len() {
+            0 => Err(ConnectedError::PeerNotTrusted),
+            1 => Ok(matches
+                .into_iter()
+                .next()
+                .expect("checked length")
+                .fingerprint),
+            _ => Err(ConnectedError::PairingFailed(format!(
+                "Multiple trusted identities claim device '{device_id}'"
+            ))),
+        }
+    }
+
+    async fn fetch_server_rpc(
+        &self,
+        expected_fingerprint: &str,
+        target_ip: IpAddr,
+        target_port: u16,
+        request: crate::server::ServerRequest,
+    ) -> Result<crate::server::ServerResponse> {
+        let addr = SocketAddr::new(target_ip, target_port);
+        let connection = self
+            .dial_for_file_send(addr, Some(expected_fingerprint))
+            .await?;
+        let (mut send, mut recv) =
+            tokio::time::timeout(Duration::from_secs(10), connection.open_bi())
+                .await
+                .map_err(|_| {
+                    ConnectedError::Timeout("opening server RPC stream timed out".into())
+                })??;
+        send.write_all(&[QuicTransport::STREAM_TYPE_NODE]).await?;
+        crate::server::write_server_request(
+            &mut send,
+            &crate::server::ServerRpcRequest::new(request),
+        )
+        .await?;
+        let response = tokio::time::timeout(
+            Duration::from_secs(15),
+            crate::server::read_server_response(&mut recv),
+        )
+        .await
+        .map_err(|_| ConnectedError::Timeout("server RPC response timed out".into()))??;
+        let _ = send.finish();
+        response.into_result()
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ConnectedEvent> {
@@ -4005,10 +4231,70 @@ impl ConnectedClient {
         let (file_tx, mut file_rx) = mpsc::channel(32);
         let (fs_tx, mut fs_rx) = mpsc::channel(32);
         let (input_tx, mut input_rx) = mpsc::channel(16);
+        let (node_tx, mut node_rx) = mpsc::channel(16);
 
         self.transport
-            .start_server(msg_tx, file_tx, fs_tx, input_tx)
+            .start_server(msg_tx, file_tx, fs_tx, input_tx, node_tx)
             .await?;
+
+        // Handle authenticated Node/Server RPC streams.
+        let node_provider = self.server_rpc_provider.clone();
+        let node_key_store = self.key_store.clone();
+        let h = tokio::spawn(async move {
+            while let Some((fingerprint, mut send, mut recv)) = node_rx.recv().await {
+                let provider = node_provider.clone();
+                let key_store = node_key_store.clone();
+                tokio::spawn(async move {
+                    let trusted = key_store.read().is_trusted(&fingerprint);
+                    let response = if !trusted {
+                        crate::server::ServerResponse::error("peer is not trusted")
+                    } else {
+                        match tokio::time::timeout(
+                            Duration::from_secs(10),
+                            crate::server::read_server_request(&mut recv),
+                        )
+                        .await
+                        {
+                            Ok(Ok(request))
+                                if request.version == crate::server::SERVER_RPC_VERSION =>
+                            {
+                                let handler = provider.read().clone();
+                                match handler {
+                                    Some(handler) => {
+                                        let peer = fingerprint.clone();
+                                        tokio::task::spawn_blocking(move || {
+                                            handler.handle_server_request(&peer, request.request)
+                                        })
+                                        .await
+                                        .unwrap_or_else(
+                                            |_| {
+                                                crate::server::ServerResponse::error(
+                                                    "server handler failed",
+                                                )
+                                            },
+                                        )
+                                    }
+                                    None => crate::server::ServerResponse::error(
+                                        "peer does not implement server RPC",
+                                    ),
+                                }
+                            }
+                            Ok(Ok(_)) => crate::server::ServerResponse::error(
+                                "unsupported server RPC version",
+                            ),
+                            _ => crate::server::ServerResponse::error("invalid server RPC request"),
+                        }
+                    };
+                    let _ = tokio::time::timeout(
+                        Duration::from_secs(10),
+                        crate::server::write_server_response(&mut send, &response),
+                    )
+                    .await;
+                    let _ = send.finish();
+                });
+            }
+        });
+        self.background_tasks.write().push(h);
 
         let event_tx = self.event_tx.clone();
         let key_store_control = self.key_store.clone();
@@ -4781,6 +5067,7 @@ impl ConnectedClient {
 
                 let provider_ref = fs_provider_clone.clone();
                 let sem = fs_semaphore.clone();
+                let peer_fingerprint = fingerprint.clone();
 
                 // Apply backpressure before spawning so a peer cannot create
                 // an unbounded number of tasks waiting for the semaphore.
@@ -4810,12 +5097,13 @@ impl ConnectedClient {
                                     crate::codec::WireFormat::Postcard => crate::PROTOCOL_VERSION,
                                 };
                                 let provider = provider_ref.clone();
+                                let peer_fp = peer_fingerprint.clone();
                                 let response = tokio::task::spawn_blocking(move || {
                                     let lock = provider.read();
                                     if let Some(p) = lock.as_ref() {
                                         match req {
                                             FilesystemMessage::ListDirRequest { path } => {
-                                                match p.list_dir(&path) {
+                                                match p.list_dir_for(&peer_fp, &path) {
                                                     Ok(entries) => {
                                                         FilesystemMessage::ListDirResponse {
                                                             entries,
@@ -4830,7 +5118,7 @@ impl ConnectedClient {
                                                 path,
                                                 offset,
                                                 size,
-                                            } => match p.read_file(&path, offset, size) {
+                                            } => match p.read_file_for(&peer_fp, &path, offset, size) {
                                                 Ok(data) => {
                                                     FilesystemMessage::ReadFileResponse { data }
                                                 }
@@ -4857,7 +5145,7 @@ impl ConnectedClient {
                                                 }
                                             }
                                             FilesystemMessage::GetMetadataRequest { path } => {
-                                                match p.get_metadata(&path) {
+                                                match p.get_metadata_for(&peer_fp, &path) {
                                                     Ok(entry) => {
                                                         FilesystemMessage::GetMetadataResponse {
                                                             entry,
@@ -4869,7 +5157,7 @@ impl ConnectedClient {
                                                 }
                                             }
                                             FilesystemMessage::GetThumbnailRequest { path } => {
-                                                match p.get_thumbnail(&path) {
+                                                match p.get_thumbnail_for(&peer_fp, &path) {
                                                     Ok(data) => {
                                                         FilesystemMessage::GetThumbnailResponse {
                                                             data,

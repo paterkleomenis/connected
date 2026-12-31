@@ -82,11 +82,82 @@ mDNS discovery itself uses multicast UDP 5353. If discovery is blocked but you
 know the peer address, use `--addr <ip:port>` with `connected pair` and
 `connected send`.
 
+## Server identity, shares, and grants
+
+The daemon advertises itself with role `server` and capability metadata
+separate from its Linux OS type. Clients that understand roles show it as a
+**Server** and hide clipboard, media, phone, and remote-input controls that the
+daemon does not implement. Older clients simply keep treating it as Linux.
+
+The daemon also answers an authenticated NodeInfo/status RPC on its own QUIC
+stream type. mDNS capability strings are discovery hints only; permission
+checks always happen on the server for the requesting TLS fingerprint.
+
+### Read-only shares
+
+Configure named read-only shares:
+
+```toml
+[[shares]]
+id = "photos"
+name = "Photos"
+path = "/srv/photos"
+mode = "read_only"
+```
+
+Paths are relative to the config directory when not absolute. A missing share
+directory is reported in status/logs as unavailable rather than crashing the
+daemon. Overlapping or symlink-escaping paths are rejected at request time;
+child symlinks are not listed. Share browsing and downloads use the normal
+Connected Files browser on paired clients.
+
+The built-in inbox is exposed as `/inbox` in that browser only when a device is
+granted `inbox.read`. `/` lists the readable shares granted to that device.
+Share write/upload modes are not enabled in this release.
+
+### Optional per-device grants
+
+File send/receive is implicit for every trusted device. Server extras are
+explicit optional grants:
+
+| Grant | Enables |
+| --- | --- |
+| `status.read` | Authenticated server status (storage, inbox, activity, visible shares) |
+| `shares.read` | Browse/download configured read-only shares |
+| `inbox.read` | Browse/download the daemon's received-files inbox |
+
+Defaults for a trusted device without an explicit entry are `status.read` and
+`shares.read`; inbox stays private until granted. Manage them locally:
+
+```bash
+connected grants
+connected grants set "My Phone" status.read shares.read inbox.read
+connected grants set "My Phone" status.read shares.read
+```
+
+`grants set` replaces the optional grant set. Allowed names are `status.read`,
+`shares.read`, and `inbox.read`; file transfer is implicit and does not need to
+be listed. Grants are stored atomically in `<state>/grants.json` and removed on
+unpair. Revoking a grant immediately affects the next server request without
+re-pairing.
+
+Check a trusted server from the CLI:
+
+```bash
+connected status "nas"
+connected --json status "nas"
+```
+
+This fetches authenticated status from that server using the same grant check
+as mobile/desktop clients. It shows storage, inbox stats, active transfers,
+visible shares, and warnings.
+
 ## Quick start
 
 ```bash
-# Show daemon identity, address, inbox, and current activity
+# Show daemon identity, role, capabilities, address, inbox, and current activity
 connected status
+connected status "My Server"   # remote authenticated server status
 
 # List discovered and trusted devices
 connected devices
@@ -276,9 +347,14 @@ full privileges.
 - Incoming pairing requests are queued for explicit approval; no auto-trust.
 - Pinned sends require an existing trusted device record and verify the peer's
   TLS certificate against that identity even when `--addr` is supplied.
+- The daemon's filesystem provider is a virtual, read-only view containing only
+  granted shares and (with `inbox.read`) the inbox. It never accepts arbitrary
+  absolute paths or symlinks escaping a share root; writes remain rejected.
+- Status/share RPCs are bound to the verified TLS fingerprint and require the
+  matching grant. mDNS role/capability strings are display hints, never
+  authorization.
 - The daemon does not implement clipboard, media, telephony, remote commands,
-  or remote input, and does not register a remote filesystem provider. Those
-  core events are ignored. Remote input is explicitly disabled.
+  or remote input. Those core events are ignored and remote input is disabled.
 - v1 is one daemon per Unix user. A system-wide daemon serving multiple users
   is out of scope and would require group authorization.
 

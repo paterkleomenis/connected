@@ -2,7 +2,7 @@
 
 #![cfg(target_os = "linux")]
 
-use connected_core::{ConnectedClient, ConnectedEvent, DeviceType};
+use connected_core::{ConnectedClient, ConnectedEvent, DeviceCapability, DeviceRole, DeviceType};
 use serde_json::Value;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -428,6 +428,12 @@ fn pair_send_hook_history_and_restart_preserve_identity() {
     let device_a = find_device(&devices_b, "Daemon A");
     assert_eq!(device_a["trusted"], true);
 
+    // Remote server status through the CLI (A fetches authenticated status from B).
+    let remote_status = a.cli_json(&["--json", "status", "Daemon B"]);
+    assert_eq!(remote_status["server_name"], "Daemon B");
+    assert!(remote_status["inbox_files"].is_u64());
+    assert!(remote_status["storage_total_bytes"].is_u64());
+
     let source = root.join("report with spaces;$(x).txt");
     let payload = b"headless transfer payload\n";
     std::fs::write(&source, payload).unwrap();
@@ -783,6 +789,215 @@ fn port_fallback_logs_guidance_when_another_instance_holds_the_port() {
 
     drop(blocker);
     daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn server_rpc_grants_and_read_only_shares_are_enforced() {
+    let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let root = test_root("server-rpc");
+    let share_dir = root.join("photos");
+    std::fs::create_dir_all(&share_dir).unwrap();
+    std::fs::write(share_dir.join("hello.txt"), b"hello from share").unwrap();
+    let extra = format!(
+        "[[shares]]\nid = \"photos\"\nname = \"Photos\"\npath = \"{}\"\nmode = \"read_only\"\n",
+        share_dir.display()
+    );
+    let mut server = TestDaemon::new(&root.join("server"), "Server B", &extra);
+    server.start();
+
+    let local_status = server.cli_json(&["--json", "status"]);
+    assert_eq!(local_status["role"], "server");
+    let caps: Vec<&str> = local_status["capabilities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert!(caps.contains(&"files.send"));
+    assert!(caps.contains(&"files.receive"));
+    assert!(caps.contains(&"status.read"));
+    assert!(caps.contains(&"shares.read"));
+
+    let tester = ConnectedClient::new_with_ip(
+        "Tester".to_string(),
+        DeviceType::Unknown,
+        free_port(),
+        localhost,
+        Some(root.join("tester").join("storage")),
+    )
+    .await
+    .expect("tester client init");
+
+    // Pair the raw core client with the server daemon.
+    let target_port = server.port;
+    let handshake_client = tester.clone();
+    let handshake = tokio::spawn(async move {
+        handshake_client
+            .send_handshake(localhost, target_port)
+            .await
+    });
+    let request = wait_until(Duration::from_secs(10), || {
+        pairing_requests(&server).into_iter().next()
+    });
+    let fingerprint = request["fingerprint"].as_str().unwrap().to_string();
+    server.cli_json(&["--json", "requests", "approve", &fingerprint]);
+    handshake
+        .await
+        .expect("handshake task")
+        .expect("handshake should complete");
+    let server_id = server.cli_json(&["--json", "status"])["device_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let default_grants = server.cli_json(&["--json", "grants"]);
+    let tester_grant = default_grants
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|grant| grant["name"] == "Tester")
+        .expect("tester grant row");
+    assert!(
+        tester_grant["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|grant| grant == "status.read")
+    );
+    assert!(
+        tester_grant["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|grant| grant == "shares.read")
+    );
+    assert!(
+        !tester_grant["grants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|grant| grant == "inbox.read")
+    );
+
+    let info = tester
+        .fetch_node_info_for_device(&server_id, localhost, server.port)
+        .await
+        .expect("node info RPC");
+    assert_eq!(info.role, DeviceRole::Server);
+    assert!(info.capabilities.contains(DeviceCapability::SharesRead));
+    assert!(info.granted.contains(DeviceCapability::StatusRead));
+    assert!(info.granted.contains(DeviceCapability::SharesRead));
+    assert!(!info.granted.contains(DeviceCapability::InboxRead));
+
+    let status = tester
+        .fetch_server_status_for_device(&server_id, localhost, server.port)
+        .await
+        .expect("server status RPC");
+    assert_eq!(status.server_name, "Server B");
+    assert_eq!(status.shares.len(), 1);
+    assert_eq!(status.shares[0].id, "photos");
+    assert!(status.storage_total_bytes.is_some());
+    assert!(status.storage_available_bytes.is_some());
+
+    // Read-only share browsing/download works by default; inbox is denied.
+    let virtual_root = tester
+        .fs_list_dir(localhost, server.port, "/".to_string())
+        .await
+        .expect("list virtual share root");
+    let root_paths: Vec<&str> = virtual_root
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect();
+    assert!(root_paths.contains(&"/photos"));
+    assert!(!root_paths.contains(&"/inbox"));
+    let photos = tester
+        .fs_list_dir(localhost, server.port, "/photos".to_string())
+        .await
+        .expect("list photos share");
+    assert_eq!(photos[0].path, "/photos/hello.txt");
+    let download_dir = root.join("downloads");
+    std::fs::create_dir_all(&download_dir).unwrap();
+    tester
+        .fs_download_file(
+            localhost,
+            server.port,
+            "/photos/hello.txt".to_string(),
+            download_dir.join("hello.txt"),
+        )
+        .await
+        .expect("download from read-only share");
+    assert_eq!(
+        std::fs::read(download_dir.join("hello.txt")).unwrap(),
+        b"hello from share"
+    );
+    assert!(
+        tester
+            .fs_list_dir(localhost, server.port, "/inbox".to_string())
+            .await
+            .is_err(),
+        "inbox must require an explicit inbox.read grant"
+    );
+
+    // Grant inbox.read + write a file into the inbox; it becomes browsable.
+    let updated = server.cli_json(&[
+        "--json",
+        "grants",
+        "set",
+        "Tester",
+        "status.read",
+        "shares.read",
+        "inbox.read",
+    ]);
+    assert_eq!(updated["grants"].as_array().unwrap().len(), 3);
+    std::fs::write(server.paths.inbox.join("arrived.txt"), b"inbox data").unwrap();
+    let info = tester
+        .fetch_node_info_for_device(&server_id, localhost, server.port)
+        .await
+        .expect("node info after grant");
+    assert!(info.granted.contains(DeviceCapability::InboxRead));
+    let root_paths: Vec<String> = tester
+        .fs_list_dir(localhost, server.port, "/".to_string())
+        .await
+        .expect("listed root with inbox")
+        .into_iter()
+        .map(|entry| entry.path)
+        .collect();
+    assert!(root_paths.iter().any(|path| path == "/inbox"));
+    let inbox = tester
+        .fs_list_dir(localhost, server.port, "/inbox".to_string())
+        .await
+        .expect("list inbox with grant");
+    assert!(inbox.iter().any(|entry| entry.name == "arrived.txt"));
+
+    // Revoke every optional grant: node info still works, but status/shares/inbox do not.
+    server.cli_json(&["--json", "grants", "set", "Tester"]);
+    let info = tester
+        .fetch_node_info_for_device(&server_id, localhost, server.port)
+        .await
+        .expect("node info without optional grants");
+    assert!(info.granted.contains(DeviceCapability::FilesSend));
+    assert!(!info.granted.contains(DeviceCapability::StatusRead));
+    assert!(!info.granted.contains(DeviceCapability::SharesRead));
+    assert!(!info.granted.contains(DeviceCapability::InboxRead));
+    let status_error = tester
+        .fetch_server_status_for_device(&server_id, localhost, server.port)
+        .await
+        .expect_err("status RPC must require status.read");
+    assert!(
+        status_error.to_string().contains("Permission denied"),
+        "{status_error}"
+    );
+    assert!(
+        tester
+            .fs_list_dir(localhost, server.port, "/".to_string())
+            .await
+            .is_err(),
+        "share browsing must fail without shares.read"
+    );
+
+    tester.shutdown().await;
+    server.stop();
     let _ = std::fs::remove_dir_all(&root);
 }
 

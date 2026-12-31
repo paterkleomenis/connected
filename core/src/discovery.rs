@@ -1,4 +1,4 @@
-use crate::device::{Device, DeviceType};
+use crate::device::{Device, DeviceCapabilities, DeviceRole, DeviceType};
 use crate::error::{ConnectedError, Result};
 use mdns_sd::{IfKind, ResolvedService, ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo};
 use parking_lot::RwLock;
@@ -323,6 +323,8 @@ impl DiscoveryService {
             "type".to_string(),
             device.device_type.as_str().to_lowercase(),
         );
+        properties.insert("role".to_string(), device.role.as_str().to_string());
+        properties.insert("caps".to_string(), device.capabilities.to_csv());
         properties.insert("version".to_string(), PROTOCOL_VERSION.to_string());
 
         let mut ip: IpAddr = device
@@ -721,6 +723,51 @@ impl DiscoveryService {
             device.device_type = existing_type;
         }
 
+        // Connection events currently carry OS-derived defaults rather than
+        // authoritative role/capability metadata. Prefer the discovery record
+        // so a Linux server does not flip back to "desktop" on reconnect.
+        if source == DiscoverySource::Connected {
+            if let Some(discovered) = tracked.discovered.as_ref()
+                && discovered.device.role != DeviceRole::Unknown
+            {
+                device.role = discovered.device.role;
+                device.capabilities = discovered.device.capabilities.clone();
+            }
+        } else {
+            if device.role == DeviceRole::Unknown
+                && let Some(existing_role) = tracked
+                    .discovered
+                    .as_ref()
+                    .map(|endpoint| endpoint.device.role)
+                    .filter(|role| *role != DeviceRole::Unknown)
+                    .or_else(|| {
+                        tracked
+                            .connected
+                            .as_ref()
+                            .map(|endpoint| endpoint.device.role)
+                            .filter(|role| *role != DeviceRole::Unknown)
+                    })
+            {
+                device.role = existing_role;
+            }
+            if device.capabilities.is_empty()
+                && let Some(existing_caps) = tracked
+                    .discovered
+                    .as_ref()
+                    .map(|endpoint| endpoint.device.capabilities.clone())
+                    .filter(|caps| !caps.is_empty())
+                    .or_else(|| {
+                        tracked
+                            .connected
+                            .as_ref()
+                            .map(|endpoint| endpoint.device.capabilities.clone())
+                            .filter(|caps| !caps.is_empty())
+                    })
+            {
+                device.capabilities = existing_caps;
+            }
+        }
+
         let endpoint = TrackedEndpoint {
             device: device.clone(),
             last_seen: Instant::now(),
@@ -753,6 +800,8 @@ impl DiscoveryService {
                     {
                         discovered.device.device_type = device.device_type;
                     }
+                    discovered.device.role = device.role;
+                    discovered.device.capabilities = device.capabilities.clone();
                 }
             }
             DiscoverySource::Discovered => {
@@ -805,6 +854,8 @@ impl DiscoveryService {
                     {
                         connected.device.device_type = device.device_type;
                     }
+                    connected.device.role = device.role;
+                    connected.device.capabilities = device.capabilities.clone();
                 }
             }
         }
@@ -1133,6 +1184,18 @@ impl DiscoveryService {
             .map(|v| v.val_str().parse().unwrap_or(DeviceType::Unknown))
             .unwrap_or(DeviceType::Unknown);
 
+        let role = info
+            .txt_properties
+            .get("role")
+            .and_then(|value| value.val_str().parse().ok())
+            .unwrap_or_else(|| DeviceRole::from_device_type(device_type));
+        let capabilities = info
+            .txt_properties
+            .get("caps")
+            .map(|value| DeviceCapabilities::from_csv(value.val_str()))
+            .filter(|capabilities| !capabilities.is_empty())
+            .unwrap_or_else(|| DeviceCapabilities::for_role(role));
+
         let ip = Self::select_best_scoped_ip(&info.addresses);
 
         let Some(ip) = ip else {
@@ -1157,7 +1220,8 @@ impl DiscoveryService {
             info.port,
             device_type,
             version,
-        );
+        )
+        .with_identity(role, capabilities);
 
         let ip_str = ip.to_string();
 

@@ -26,6 +26,16 @@
 # $XDG_RUNTIME_DIR/connected-daemon.sock.
 # socket = "/run/user/1000/connected-daemon.sock"
 
+# Read-only named shares. Paired devices with the `shares.read` grant can
+# browse and download from them through the Files browser. The built-in inbox
+# is exposed separately with the `inbox.read` grant.
+#
+# [[shares]]
+# id = "photos"
+# name = "Photos"
+# path = "/srv/photos"
+# mode = "read_only"
+
 # Optional local hooks. Commands run directly (no shell) as the daemon user.
 # Arguments are literal values; placeholders are documented in daemon/README.md.
 #

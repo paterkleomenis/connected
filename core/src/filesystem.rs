@@ -105,4 +105,43 @@ pub trait FilesystemProvider: Send + Sync {
     fn get_thumbnail(&self, _path: &str) -> crate::error::Result<Vec<u8>> {
         Err(crate::error::ConnectedError::NotImplemented)
     }
+
+    /// Peer-aware variants used by core's filesystem stream dispatcher.
+    ///
+    /// Existing providers (desktop/mobile) keep their current all-trusted
+    /// behavior through these defaults. A server provider can override them
+    /// to enforce per-device grants without changing every client provider.
+    fn list_dir_for(
+        &self,
+        _peer_fingerprint: &str,
+        path: &str,
+    ) -> crate::error::Result<Vec<FsEntry>> {
+        self.list_dir(path)
+    }
+
+    fn read_file_for(
+        &self,
+        _peer_fingerprint: &str,
+        path: &str,
+        offset: u64,
+        size: u64,
+    ) -> crate::error::Result<Vec<u8>> {
+        self.read_file(path, offset, size)
+    }
+
+    fn get_metadata_for(
+        &self,
+        _peer_fingerprint: &str,
+        path: &str,
+    ) -> crate::error::Result<FsEntry> {
+        self.get_metadata(path)
+    }
+
+    fn get_thumbnail_for(
+        &self,
+        _peer_fingerprint: &str,
+        path: &str,
+    ) -> crate::error::Result<Vec<u8>> {
+        self.get_thumbnail(path)
+    }
 }

@@ -1,5 +1,6 @@
 //! Versioned local IPC protocol shared by the daemon and CLI.
 
+use connected_core::{NodeInfo, ServerStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::net::{IpAddr, SocketAddr};
@@ -32,6 +33,17 @@ pub enum Request {
         fingerprint: String,
     },
     Unpair {
+        selector: String,
+    },
+    ListGrants,
+    SetGrants {
+        selector: String,
+        capabilities: Vec<String>,
+    },
+    RemoteNodeInfo {
+        selector: String,
+    },
+    RemoteStatus {
         selector: String,
     },
     StartSend {
@@ -82,6 +94,10 @@ pub enum Response {
         device_id: Option<String>,
         name: String,
     },
+    Grants(Vec<GrantInfo>),
+    GrantsUpdated(GrantInfo),
+    RemoteNodeInfo(NodeInfo),
+    RemoteStatus(ServerStatus),
     SendStarted {
         transfers: Vec<TransferInfo>,
     },
@@ -118,6 +134,8 @@ pub struct StatusInfo {
     pub version: String,
     pub protocol_version: u32,
     pub local_name: String,
+    pub role: String,
+    pub capabilities: Vec<String>,
     pub device_id: String,
     pub fingerprint: String,
     pub port: u16,
@@ -136,6 +154,8 @@ pub struct DeviceInfo {
     pub id: String,
     pub name: String,
     pub device_type: String,
+    pub role: String,
+    pub capabilities: Vec<String>,
     pub online: bool,
     pub trusted: bool,
     pub ip: Option<String>,
@@ -143,6 +163,17 @@ pub struct DeviceInfo {
     pub address: Option<String>,
     pub fingerprint: Option<String>,
     pub last_seen: Option<u64>,
+}
+
+/// Effective optional server grants for a trusted device. File send/receive is
+/// implicit in being trusted; these are the server-specific extras.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GrantInfo {
+    pub device_id: String,
+    pub name: String,
+    pub fingerprint: String,
+    pub grants: Vec<String>,
+    pub file_transfer: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -87,13 +87,19 @@ final class BonjourBrowser: NSObject {
             default: return .unknown
             }
         }()
+        let role = txt["role"] ?? ""
+        let capabilities = (txt["caps"] ?? "")
+            .split(separator: ",")
+            .map { String($0) }
         let port = UInt16(clamping: service.port)
         let device = DiscoveredDevice(
             id: deviceId,
             name: name,
             ip: ip,
             port: port,
-            deviceType: deviceType
+            deviceType: deviceType,
+            role: role,
+            capabilities: capabilities
         )
 
         deviceIdsByServiceKey[serviceKey(service)] = deviceId

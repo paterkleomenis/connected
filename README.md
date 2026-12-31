@@ -202,9 +202,15 @@ just build-daemon
 ./target/debug/connected --help
 ```
 
+The daemon advertises itself with the **Server** role and capability metadata,
+so paired Android, iOS, and Desktop clients label it as a server and hide
+controls it does not support (clipboard, media, phone, and remote input). It can
+expose read-only named shares and an inbox to trusted devices according to
+explicit per-device grants.
+
 A systemd user unit and example configuration are included under
 `packaging/linux/`. See [daemon/README.md](daemon/README.md) for pairing,
-sending files, history, hooks, and security details.
+sending files, shares, grants, history, hooks, and security details.
 
 ### Firewall: usually nothing to do
 

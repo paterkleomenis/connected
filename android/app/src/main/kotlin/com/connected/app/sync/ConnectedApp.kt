@@ -630,7 +630,7 @@ class ConnectedApp(private val context: Context) {
             val index = devices.indexOfFirst { it.id == peerId }
             if (index >= 0) {
                 val device = devices[index]
-                val updated = DiscoveredDevice(device.id, device.name, ip, port.toUShort(), device.deviceType)
+                val updated = DiscoveredDevice(device.id, device.name, ip, port.toUShort(), device.deviceType, device.role, device.capabilities)
                 devices[index] = updated
                 sendPairRequest(updated)
             }
@@ -645,7 +645,7 @@ class ConnectedApp(private val context: Context) {
         if (index >= 0) {
             val device = devices[index]
             if (isSyntheticIp(device.ip) || isWifiAwareIp(device.ip)) {
-                devices[index] = DiscoveredDevice(device.id, device.name, ip, port.toUShort(), device.deviceType)
+                devices[index] = DiscoveredDevice(device.id, device.name, ip, port.toUShort(), device.deviceType, device.role, device.capabilities)
             }
         }
     }
@@ -663,7 +663,9 @@ class ConnectedApp(private val context: Context) {
                         device.name,
                         "0.0.0.0",
                         0u,
-                        device.deviceType
+                        device.deviceType,
+                        device.role,
+                        device.capabilities
                     )
                 }
             }
@@ -2292,7 +2294,7 @@ class ConnectedApp(private val context: Context) {
                     "Using active WiFi Aware endpoint for ${device.id}: [$ip]:$port instead of ${device.ip}:${device.port}"
                 )
             }
-            DiscoveredDevice(device.id, device.name, ip, port.toUShort(), device.deviceType)
+            DiscoveredDevice(device.id, device.name, ip, port.toUShort(), device.deviceType, device.role, device.capabilities)
         } else {
             device
         }

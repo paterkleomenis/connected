@@ -129,8 +129,9 @@ async fn file_send_refuses_endpoint_impersonating_another_trusted_device() {
     let (file_tx, _file_rx) = tokio::sync::mpsc::channel(4);
     let (fs_tx, _fs_rx) = tokio::sync::mpsc::channel(4);
     let (input_tx, _input_rx) = tokio::sync::mpsc::channel(4);
+    let (node_tx, _node_rx) = tokio::sync::mpsc::channel(4);
     impostor_transport
-        .start_server(msg_tx, file_tx, fs_tx, input_tx)
+        .start_server(msg_tx, file_tx, fs_tx, input_tx, node_tx)
         .await
         .unwrap();
 

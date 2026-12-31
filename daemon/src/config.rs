@@ -2,7 +2,9 @@
 
 use crate::hooks::{HookEvent, validate_hook};
 use anyhow::{Context, Result, bail};
+use connected_core::ShareMode;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
@@ -20,6 +22,24 @@ pub struct HookConfig {
 
 fn default_hook_timeout() -> u64 {
     60
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareConfig {
+    /// Stable identifier used on the wire and in CLI commands.
+    pub id: String,
+    /// Human-readable name shown on paired devices.
+    pub name: String,
+    /// Absolute path, or relative to the config file directory.
+    pub path: PathBuf,
+    /// Access mode. Read-only shares are supported in this release.
+    #[serde(default = "default_share_mode")]
+    pub mode: ShareMode,
+}
+
+fn default_share_mode() -> ShareMode {
+    ShareMode::ReadOnly
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -41,6 +61,8 @@ pub struct Config {
     pub socket: Option<PathBuf>,
     #[serde(default)]
     pub hooks: Vec<HookConfig>,
+    #[serde(default)]
+    pub shares: Vec<ShareConfig>,
 }
 
 impl Config {
@@ -75,6 +97,41 @@ impl Config {
         }
         for (index, hook) in self.hooks.iter().enumerate() {
             validate_hook(hook).with_context(|| format!("invalid hook at index {index}"))?;
+        }
+        let mut share_ids = HashSet::new();
+        for (index, share) in self.shares.iter().enumerate() {
+            let context = || format!("invalid share at index {index}");
+            if share.id.is_empty()
+                || share.id == "inbox"
+                || !share
+                    .id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                bail!(
+                    "{}: id must be non-empty ASCII letters/digits/-/_ and must not be 'inbox'",
+                    context()
+                );
+            }
+            if !share_ids.insert(share.id.clone()) {
+                bail!("{}: duplicate share id '{}'", context(), share.id);
+            }
+            if share.name.trim().is_empty() || share.name.chars().any(char::is_control) {
+                bail!(
+                    "{}: name must be non-empty without control characters",
+                    context()
+                );
+            }
+            if share.path.as_os_str().is_empty() {
+                bail!("{}: path must not be empty", context());
+            }
+            if share.mode != ShareMode::ReadOnly {
+                bail!(
+                    "{}: share mode '{}' is not supported yet; use 'read_only'",
+                    context(),
+                    share.mode.as_str()
+                );
+            }
         }
         Ok(())
     }
@@ -160,6 +217,16 @@ pub fn example_config() -> &'static str {
 # $XDG_RUNTIME_DIR/connected-daemon.sock.
 # socket = "/run/user/1000/connected-daemon.sock"
 
+# Read-only named shares. Paired devices with the `shares.read` grant can
+# browse and download from them through the Files browser. The built-in inbox
+# is exposed separately with the `inbox.read` grant.
+#
+# [[shares]]
+# id = "photos"
+# name = "Photos"
+# path = "/srv/photos"
+# mode = "read_only"
+
 # Optional local hooks. Commands run directly (no shell) as the daemon user.
 # Arguments are literal values; placeholders are documented in daemon/README.md.
 #
@@ -191,6 +258,37 @@ mod tests {
         assert!(config.validate().is_err());
         config.name = Some("nas".to_string());
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn validates_read_only_share_configuration() {
+        let share = |id: &str, name: &str, mode: ShareMode| ShareConfig {
+            id: id.to_string(),
+            name: name.to_string(),
+            path: PathBuf::from("/srv/share"),
+            mode,
+        };
+        let mut config = Config {
+            shares: vec![share("photos", "Photos", ShareMode::ReadOnly)],
+            ..Config::default()
+        };
+        assert!(config.validate().is_ok());
+
+        config.shares[0].id = "inbox".to_string();
+        assert!(config.validate().is_err());
+        config.shares[0].id = "bad id".to_string();
+        assert!(config.validate().is_err());
+        config.shares[0].id = "photos".to_string();
+        config
+            .shares
+            .push(share("photos", "Duplicate", ShareMode::ReadOnly));
+        assert!(config.validate().is_err());
+        config.shares.pop();
+        config.shares[0].mode = ShareMode::ReadWrite;
+        assert!(config.validate().is_err());
+        config.shares[0].mode = ShareMode::ReadOnly;
+        config.shares[0].name = "  ".to_string();
+        assert!(config.validate().is_err());
     }
 
     #[test]

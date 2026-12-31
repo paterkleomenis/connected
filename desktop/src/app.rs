@@ -386,8 +386,19 @@ impl App {
         }
         self.selected_device = Some(id);
         state::set_selected_device(self.selected_device.clone());
-        self.device_tab = View::Clipboard;
-        self.view = View::Clipboard;
+        use connected_core::DeviceCapability;
+        let default_view = match self.selected_device_info() {
+            Some(device) if device.supports(DeviceCapability::Clipboard) => View::Clipboard,
+            Some(device)
+                if device.supports(DeviceCapability::SharesRead)
+                    || device.supports(DeviceCapability::InboxRead) =>
+            {
+                View::Files
+            }
+            _ => View::Transfers,
+        };
+        self.device_tab = default_view;
+        self.view = default_view;
         self.phone_tab = if self
             .selected_device_info()
             .is_some_and(|device| device.device_type == connected_core::DeviceType::IOS)
