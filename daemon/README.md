@@ -1,4 +1,4 @@
-# Connected headless daemon and CLI
+# Connected Server & CLI (headless daemon)
 
 `connectedd` is a headless Connected node for Linux machines such as home
 servers, NAS boxes, and Raspberry Pis. `connected` is its local command-line
@@ -11,6 +11,24 @@ second discovery listener.
 
 > **Status:** Linux only for the daemon and CLI in this release. Other platforms
 > still build the workspace, but the binaries report that they are unsupported.
+
+## Relationship to Connected Desktop
+
+Connected Server & CLI and Connected Desktop are **two products built on the
+same `connected-core` crate** in this repository:
+
+- They share protocol, discovery, encryption, transfer, and trust code, but
+  they ship as separate binaries and release artifacts.
+- They have separate device identities, configuration, and transfer history.
+  The CLI talks to `connectedd`; it does not control the Desktop app, and
+  Desktop does not use the daemon runtime.
+- Run one Connected node per machine in normal use. A NAS or server runs the
+  daemon; a workstation runs Desktop.
+- Running both on one machine works as two separate nodes, so peers see two
+  devices from that host. Give the daemon a distinct `name` and `port` so they
+  are distinguishable. If the configured UDP port is unavailable, the daemon
+  logs a warning and binds a nearby fallback port so the situation is visible
+  in `journalctl`.
 
 ## Install and run
 

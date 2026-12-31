@@ -762,6 +762,30 @@ fn multi_file_send_completes_and_history_limit_is_enforced() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn port_fallback_logs_guidance_when_another_instance_holds_the_port() {
+    let root = test_root("port-fallback");
+    let mut daemon = TestDaemon::new(&root.join("daemon"), "Fallback Daemon", "");
+    let blocker = UdpSocket::bind(("127.0.0.1", daemon.port))
+        .expect("occupy the daemon's configured UDP port");
+    daemon.start();
+
+    let status = daemon.cli_json(&["--json", "status"]);
+    assert_ne!(
+        status["port"].as_u64().unwrap(),
+        daemon.port as u64,
+        "daemon should fall back to a free UDP port"
+    );
+    let log = daemon.log_contents();
+    assert!(log.contains("configured UDP port"), "{log}");
+    assert!(log.contains("Connected Desktop"), "{log}");
+    assert!(log.contains("independent nodes"), "{log}");
+
+    drop(blocker);
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn untrusted_client_upload_is_rejected_and_never_lands_in_inbox() {
     let root = test_root("untrusted-send");

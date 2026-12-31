@@ -105,6 +105,16 @@ pub fn now_unix() -> u64 {
         .as_secs()
 }
 
+fn port_fallback_warning(configured_port: u16, actual_port: u16) -> Option<String> {
+    (configured_port != actual_port).then(|| {
+        format!(
+            "configured UDP port {configured_port} was unavailable; connectedd bound {actual_port} instead. \
+             Another local Connected instance (for example Connected Desktop) may be running. \
+             Desktop and daemon are independent nodes; use a distinct daemon `name` and `port` if running both."
+        )
+    })
+}
+
 fn ensure_dir(path: &Path) -> Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => {
@@ -211,6 +221,9 @@ pub async fn run(args: DaemonArgs) -> Result<()> {
         .await
         .context("failed to initialize Connected core")?
     };
+    if let Some(message) = port_fallback_warning(port, client.local_device().port) {
+        warn!("{message}");
+    }
     client
         .set_download_dir(paths.inbox.clone())
         .context("failed to configure inbox directory")?;
@@ -1797,6 +1810,16 @@ pub fn init_tracing(configured_filter: &str) {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn port_fallback_warning_explains_independent_instances() {
+        assert!(port_fallback_warning(47999, 47999).is_none());
+        let warning = port_fallback_warning(47999, 48000).expect("fallback warning");
+        assert!(warning.contains("47999"));
+        assert!(warning.contains("48000"));
+        assert!(warning.contains("Connected Desktop"));
+        assert!(warning.contains("independent nodes"));
+    }
 
     #[test]
     fn private_runtime_dir_never_chmods_shared_existing_directories() {

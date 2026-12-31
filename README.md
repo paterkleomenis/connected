@@ -18,6 +18,26 @@ Currently available for **Linux** (AppImage, AUR, Flatpak), **Mac**, **Windows**
 - **Modern UI**: Beautiful, responsive interfaces using Jetpack Compose (Android) and native GPUI (desktop).
 - **Headless Linux**: Run `connectedd` on a server, NAS, or Raspberry Pi and control it with the `connected` CLI, with persistent history and local automation hooks.
 
+## Desktop and Server/CLI
+
+Connected ships as two independent products built on the same Rust core:
+
+| Product | Binaries | Platforms | Best for |
+| --- | --- | --- | --- |
+| **Connected Desktop** | `connected-desktop` | Linux, macOS, Windows | Phones and desktops with a full GUI |
+| **Connected Server & CLI** | `connectedd` + `connected` | Linux | Servers, NAS boxes, Raspberry Pis, scripts, and hooks |
+
+They share the protocol, discovery, encryption, and transfer implementation, but
+each has its own device identity, configuration, and transfer history. Neither
+product signs in to or controls the other.
+
+Run **one Connected node per machine** in normal use. Running Desktop and the
+Server/CLI on the same machine is supported as two separate nodes, but peers
+will see both: give the daemon a distinct `name` and `port` so the two are easy
+to tell apart. If the daemon has to fall back from its configured UDP port, it
+logs a warning that another Connected instance may be running. See
+[daemon/README.md](daemon/README.md) for details.
+
 ## Why Connected?
 
 In a world of walled gardens, connecting devices shouldn't be a hassle.
