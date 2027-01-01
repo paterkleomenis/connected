@@ -908,7 +908,7 @@ fn one_command_setup_creates_ready_server_workspace() {
         .arg(&config)
         .arg("--socket")
         .arg(&socket)
-        .args(["daemon", "stop"])
+        .arg("stop")
         .output();
     wait_until(Duration::from_secs(15), || {
         daemon.try_wait().ok().flatten().map(|_| ())
@@ -1280,6 +1280,37 @@ fn single_instance_stale_socket_and_config_workflow() {
 
     daemon.stop();
     assert!(!daemon.paths.socket.exists());
+
+    // Friendly help output and per-command explanations.
+    let help = Command::new(CONNECTED)
+        .arg("help")
+        .output()
+        .expect("connected help");
+    assert!(help.status.success());
+    let help_text = String::from_utf8_lossy(&help.stdout);
+    for expected in [
+        "connected setup",
+        "connected pair",
+        "connected stop",
+        "connected disable autostart",
+        "connected logs",
+    ] {
+        assert!(
+            help_text.contains(expected),
+            "help missing {expected}: {help_text}"
+        );
+    }
+    let stop_help = Command::new(CONNECTED)
+        .args(["help", "stop"])
+        .output()
+        .expect("connected help stop");
+    assert!(stop_help.status.success());
+    assert!(String::from_utf8_lossy(&stop_help.stdout).contains("stop the running server"));
+    let unknown_help = Command::new(CONNECTED)
+        .args(["help", "not-a-command"])
+        .output()
+        .expect("connected help unknown");
+    assert_eq!(unknown_help.status.code(), Some(4));
 
     // Config init/check workflow.
     let config_path = root.join("fresh").join("config.toml");

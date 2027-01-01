@@ -68,7 +68,7 @@ connected setup --yes            # non-interactive: defaults, no pairing prompt
 ```
 
 After setup, pair from the Connected app on a phone/computer. If no pairing
-prompt was accepted during setup, run `connected pair --listen`. If systemd is
+prompt was accepted during setup, run `connected pair`. If systemd is
 unavailable (for example in a container), setup still writes the config and
 prints how to start `connectedd` manually.
 
@@ -194,7 +194,7 @@ connected status "My Server"   # remote authenticated server status
 connected devices
 
 # Wait for incoming pairing requests and approve/reject interactively
-connected pair --listen
+connected pair
 
 # Or start pairing from this machine with another Connected device
 connected pair "My Laptop"
@@ -203,22 +203,53 @@ connected pair "My Laptop"
 connected pair --addr 192.168.1.42:47999
 ```
 
-The initiating `connected pair` command prints this daemon's fingerprint and
-waits for approval on the other device. On the other device, either run
-`connected pair --listen` before starting, or approve the request from
-`connected requests`:
+The initiating `connected pair "Name"` command prints this daemon's fingerprint
+and waits for approval on the other device. On the other device, either run
+`connected pair` before starting, or approve the request directly:
 
 ```bash
-connected requests
-connected requests approve <fingerprint-or-unique-prefix>
-connected requests reject <fingerprint-or-unique-prefix>
+connected requests              # list pending requests
+connected approve <fingerprint> # or a unique fingerprint prefix
+connected reject <fingerprint>
 ```
 
 Approval is always explicit. Pairing mode never auto-trusts an incoming request,
 and approval is bound to the authenticated TLS fingerprint rather than the
 peer-claimed device name or ID. The initiating side waits only a short time
-(roughly 30 seconds) for the handshake, so approve requests promptly; the
-`--listen` mode is the simplest way to be ready for an incoming phone or desktop.
+(roughly 30 seconds) for the handshake, so approve requests promptly; running
+`connected pair` with no arguments is the simplest way to be ready for an
+incoming phone or desktop. Ctrl-C stops only that listener; the server keeps
+running.
+
+### Everyday commands and help
+
+Run `connected help` for a plain-language command guide with examples, or
+`connected help <command>` for one command:
+
+```bash
+connected help
+connected help stop
+connected help grants
+```
+
+Common shortcuts:
+
+```bash
+connected setup                 # one-command server setup
+connected pair                  # wait for and approve a pairing
+connected devices               # list devices
+connected forget "Old Phone"    # remove trust (alias: unpair)
+connected stop                  # stop the running server
+connected start                 # start it again
+connected restart               # restart after config changes
+connected logs                  # follow logs; Ctrl-C stops only logs
+connected autostart             # show whether startup at login is enabled
+connected enable autostart      # start automatically at login
+connected disable autostart     # stop starting at login; server keeps running
+```
+
+`connected daemon stop` and `connected pair --listen` remain as compatibility
+aliases but are intentionally hidden from the main help.
 
 ### Send files
 

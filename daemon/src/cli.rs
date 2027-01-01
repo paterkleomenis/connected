@@ -6,7 +6,7 @@ use crate::ipc::{
 };
 use crate::paths::{RuntimeOverrides, resolve_config_file, resolve_context};
 use crate::transport::{self, ClientError};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -28,8 +28,10 @@ const PAIR_TIMEOUT: Duration = Duration::from_secs(180);
 #[command(
     name = "connected",
     version,
-    about = "Control the Connected headless daemon",
-    long_about = "Control a local Connected daemon: inspect devices, pair, send files, manage transfers, and subscribe to live events."
+    about = "Control the Connected server",
+    long_about = "Control the Connected server: setup, pairing, files, shares, grants, service controls, and live events.\n\nRun `connected help` for a friendly guide with examples.",
+    after_help = "Run `connected help` for a friendly guide, or `connected help <command>` for details.",
+    disable_help_subcommand = true
 )]
 struct Cli {
     /// Path to the daemon TOML configuration file.
@@ -47,14 +49,46 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    /// Show local daemon status, or a trusted server's status when a device is given.
+    /// Explain every command in plain language, with examples.
+    Help {
+        /// Optional command to explain in detail (for example: stop, pair, grants).
+        topic: Option<String>,
+    },
+    /// One-command server setup: workspace, config, service, and optional pairing.
+    Setup {
+        /// Accept all defaults without prompting (implies no interactive pairing).
+        #[arg(long)]
+        yes: bool,
+        /// Server display name. Defaults to this machine's hostname.
+        #[arg(long)]
+        name: Option<String>,
+        /// QUIC/UDP port. Defaults to 47999.
+        #[arg(long)]
+        port: Option<u16>,
+        /// Inbox directory. Defaults to ~/Connected/Inbox.
+        #[arg(long, value_name = "DIR")]
+        inbox: Option<PathBuf>,
+        /// Read-only shared directory. Defaults to ~/Connected/Share.
+        #[arg(long, value_name = "DIR")]
+        share: Option<PathBuf>,
+        /// Do not write or start the systemd user service.
+        #[arg(long)]
+        no_service: bool,
+        /// Replace an existing configuration file.
+        #[arg(long)]
+        force: bool,
+        /// Wait for and approve the first device immediately after setup.
+        #[arg(long)]
+        pair: bool,
+    },
+    /// Show local server status, or a trusted server's status when a device is given.
     Status {
         /// Trusted server device name, ID, or unique ID prefix.
         device: Option<String>,
     },
     /// List discovered and trusted devices.
     Devices,
-    /// Pair with another device, or wait for and approve incoming requests.
+    /// Pair with a device. Run with no arguments to wait for and approve pairing requests.
     Pair {
         /// Device name, device ID, or unique ID prefix from `connected devices`.
         #[arg(conflicts_with_all = ["listen", "addr"])]
@@ -62,16 +96,27 @@ enum Command {
         /// Explicit target address (ip:port) when discovery is unavailable.
         #[arg(long, value_name = "IP:PORT", conflicts_with = "listen")]
         addr: Option<String>,
-        /// Interactively listen for and approve incoming pairing requests.
+        /// Explicitly wait for incoming pairing requests (same as running `pair` with no target).
         #[arg(long)]
         listen: bool,
     },
-    /// List or act on pending incoming pairing requests.
+    /// Approve a pending pairing request by fingerprint or unique fingerprint prefix.
+    Approve {
+        /// Fingerprint or unique fingerprint prefix from `connected requests`.
+        fingerprint: String,
+    },
+    /// Reject a pending pairing request by fingerprint or unique fingerprint prefix.
+    Reject {
+        /// Fingerprint or unique fingerprint prefix from `connected requests`.
+        fingerprint: String,
+    },
+    /// List pending incoming pairing requests.
     Requests {
         #[command(subcommand)]
         action: Option<RequestsAction>,
     },
     /// Remove trust from a paired device.
+    #[command(visible_alias = "forget")]
     Unpair {
         /// Device name, device ID, or unique ID prefix.
         selector: String,
@@ -106,45 +151,52 @@ enum Command {
     },
     /// Cancel an active transfer by ID or unique ID prefix.
     Cancel { transfer_id: String },
+    /// Start the server service.
+    Start,
+    /// Stop the running server.
+    Stop,
+    /// Restart the server service.
+    Restart,
+    /// Show server logs and follow new messages (Ctrl-C stops only the log view).
+    Logs {
+        /// Number of recent log lines to show first.
+        #[arg(short = 'n', long, default_value_t = 50)]
+        lines: usize,
+        /// Print logs and exit instead of following.
+        #[arg(long)]
+        no_follow: bool,
+    },
+    /// Enable automatic startup at login.
+    Enable {
+        #[arg(value_enum)]
+        target: EnableTarget,
+    },
+    /// Disable automatic startup at login (does not stop the running server).
+    Disable {
+        #[arg(value_enum)]
+        target: EnableTarget,
+    },
+    /// Show whether automatic startup is enabled.
+    Autostart,
     /// Stream live daemon events as JSON lines.
     Events,
-    /// Manage the daemon process.
-    Daemon {
-        #[command(subcommand)]
-        action: DaemonAction,
-    },
     /// Create or validate the daemon configuration file.
     Config {
         #[command(subcommand)]
         action: ConfigAction,
     },
-    /// One-command server setup: workspace, config, service, and optional pairing.
-    Setup {
-        /// Accept all defaults without prompting (implies no interactive pairing).
-        #[arg(long)]
-        yes: bool,
-        /// Server display name. Defaults to this machine's hostname.
-        #[arg(long)]
-        name: Option<String>,
-        /// QUIC/UDP port. Defaults to 47999.
-        #[arg(long)]
-        port: Option<u16>,
-        /// Inbox directory. Defaults to ~/Connected/Inbox.
-        #[arg(long, value_name = "DIR")]
-        inbox: Option<PathBuf>,
-        /// Read-only shared directory. Defaults to ~/Connected/Share.
-        #[arg(long, value_name = "DIR")]
-        share: Option<PathBuf>,
-        /// Do not write or start the systemd user service.
-        #[arg(long)]
-        no_service: bool,
-        /// Replace an existing configuration file.
-        #[arg(long)]
-        force: bool,
-        /// Wait for and approve the first device immediately after setup.
-        #[arg(long)]
-        pair: bool,
+    /// Low-level service command kept for compatibility; use start/stop/restart instead.
+    #[command(hide = true)]
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonAction,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum EnableTarget {
+    /// Start the Connected server automatically at login.
+    Autostart,
 }
 
 #[derive(Debug, Subcommand)]
@@ -267,6 +319,7 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
     };
 
     match command {
+        Command::Help { topic } => run_help(topic),
         Command::Config { action } => run_config(config, socket, json, action),
         Command::Setup {
             yes,
@@ -288,7 +341,9 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
             addr,
             listen,
         } => {
-            if listen {
+            // `connected pair` by itself is the easy way to wait for a phone
+            // or computer and approve it. `--listen` remains as an alias.
+            if listen || (target.is_none() && addr.is_none()) {
                 return run_pair_listen(config, socket, json).await;
             }
             let target = match (target, addr) {
@@ -306,18 +361,32 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
                         "specify either a device selector or --addr, not both",
                     ));
                 }
-                (None, None) => {
-                    return Err(CliFailure::new(
-                        EXIT_REQUEST_FAILED,
-                        "pair requires a device selector, --addr <ip:port>, or --listen",
-                    ));
-                }
+                (None, None) => unreachable!("handled as listen above"),
             };
             let context = client_context(overrides)?;
             run_pair(json, &context, target).await
         }
-        command => {
+        Command::Approve { fingerprint } => {
             let context = client_context(overrides)?;
+            run_requests(json, &context, RequestsAction::Approve { fingerprint }).await
+        }
+        Command::Reject { fingerprint } => {
+            let context = client_context(overrides)?;
+            run_requests(json, &context, RequestsAction::Reject { fingerprint }).await
+        }
+        Command::Start => run_start(json, overrides).await,
+        Command::Stop => run_stop(json, overrides).await,
+        Command::Restart => run_restart(json, overrides).await,
+        Command::Logs { lines, no_follow } => run_logs(lines, !no_follow),
+        Command::Enable {
+            target: EnableTarget::Autostart,
+        } => run_set_autostart(true, json),
+        Command::Disable {
+            target: EnableTarget::Autostart,
+        } => run_set_autostart(false, json),
+        Command::Autostart => run_autostart_status(json),
+        command => {
+            let context = client_context(overrides.clone())?;
             match command {
                 Command::Status { device } => run_status(json, &context, device).await,
                 Command::Devices => run_devices(json, &context).await,
@@ -340,14 +409,479 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
                 Command::Cancel { transfer_id } => run_cancel(json, &context, transfer_id).await,
                 Command::Events => run_events(json, &context).await,
                 Command::Daemon { action } => match action {
-                    DaemonAction::Stop => run_stop(json, &context).await,
+                    DaemonAction::Stop => run_stop(json, overrides).await,
                 },
-                Command::Config { .. } | Command::Setup { .. } | Command::Pair { .. } => {
-                    unreachable!("handled above")
-                }
+                _ => unreachable!("handled above"),
             }
         }
     }
+}
+
+const SERVICE_NAME: &str = "connected-daemon";
+
+fn help_overview() -> &'static str {
+    r#"Connected — private file transfer and server control
+
+GET STARTED
+  connected setup                 Set up this PC as a server (workspace, share, service)
+  connected status                Show this server's status
+  connected help [command]        Explain a command, with examples
+
+PAIR & DEVICES
+  connected pair                  Wait for a phone/computer and approve it
+  connected pair "My Phone"       Start pairing with a device you can see
+  connected devices               List discovered and trusted devices
+  connected requests              Show pending pairing requests
+  connected approve <fingerprint> Approve a pending request
+  connected reject <fingerprint>  Reject a pending request
+  connected forget "My Phone"     Remove trust from a device (also: unpair)
+
+FILES & SHARING
+  connected send "My Phone" FILE  Send files or folders
+  connected transfers             Show active transfers and history
+  connected cancel <id>           Cancel an active transfer
+  connected grants                Show who can read shares/inbox/status
+  connected grants set "My Phone" status.read shares.read
+                                  Give server permissions to a device
+  connected status "My Server"    Fetch another server's status
+
+SERVER CONTROLS
+  connected start                 Start the server service
+  connected stop                  Stop the running server
+  connected restart               Restart the server service
+  connected logs                  Follow server logs (Ctrl-C stops only logs)
+  connected autostart             Show whether startup at login is enabled
+  connected enable autostart      Start the server automatically at login
+  connected disable autostart     Stop starting automatically (server keeps running)
+
+ADVANCED
+  connected events                Stream live events as JSON lines
+  connected config check          Validate config.toml
+  connected config init           Write an example config file
+
+Examples:
+  connected setup
+  connected pair
+  connected send "Pixel 9" ~/Downloads/report.pdf
+  connected stop
+  connected disable autostart
+
+Run `connected help <command>` for details. Old forms like `connected daemon stop`
+and `connected pair --listen` still work.
+"#
+}
+
+fn help_topic(topic: &str) -> Option<&'static str> {
+    let text = match topic.to_ascii_lowercase().as_str() {
+        "setup" => {
+            r#"connected setup — prepare this PC as a Connected server
+
+Creates ~/Connected/Inbox and ~/Connected/Share, writes config.toml, installs and
+starts the systemd user service, and offers to approve the first pairing.
+
+Examples:
+  connected setup
+  connected setup --name "Living Room Server"
+  connected setup --inbox /srv/connected/inbox --share /srv/connected/shared
+  connected setup --no-service     # config/workspace only; start connectedd yourself
+  connected setup --force          # replace existing config
+
+If the config already exists, it is kept unless --force is used."#
+        }
+        "pair" | "listen" => {
+            r#"connected pair — connect a phone or computer
+
+Run with no arguments to wait for incoming pairing requests and approve them
+interactively. Put a device name/ID after `pair` to start pairing yourself.
+Ctrl-C stops only the approval prompt; the server keeps running.
+
+Examples:
+  connected pair                    # wait for a device and approve it
+  connected pair "My Phone"         # ask My Phone to pair with this PC
+  connected pair --addr 192.168.1.42:47999  # use an address if discovery is blocked
+
+Related: connected requests, connected approve <fingerprint>, connected reject <fingerprint>"#
+        }
+        "requests" => {
+            r#"connected requests — show pending pairing requests
+
+Lists devices waiting for approval with their device name, ID, and fingerprint.
+The server is never auto-trusted; approve or reject explicitly.
+
+Examples:
+  connected requests
+  connected approve <fingerprint-or-prefix>
+  connected reject <fingerprint-or-prefix>"#
+        }
+        "approve" => {
+            r#"connected approve — accept a pending pairing request
+
+Uses the device's authenticated fingerprint. A unique prefix is enough.
+
+Example:
+  connected requests
+  connected approve 8dc6b85d"#
+        }
+        "reject" => {
+            r#"connected reject — decline a pending pairing request
+
+Example:
+  connected requests
+  connected reject 8dc6b85d"#
+        }
+        "devices" => {
+            r#"connected devices — list discovered and trusted devices
+
+Shows OS, role (server/desktop/mobile), online state, address, and fingerprint.
+
+Example:
+  connected devices
+  connected --json devices"#
+        }
+        "status" => {
+            r#"connected status — show server status
+
+With no device, shows this daemon's identity, role, address, inbox, and activity.
+With a device name, asks the local daemon to fetch authenticated status from that
+trusted server (requires its status.read grant).
+
+Examples:
+  connected status
+  connected status "My Server"
+  connected --json status"#
+        }
+        "send" => {
+            r#"connected send — send files or folders to a trusted device
+
+Follows progress until completion unless --detach is used.
+
+Examples:
+  connected send "My Phone" ~/Downloads/photo.jpg
+  connected send "My Phone" ./folder ./report.pdf
+  connected send --detach "My Phone" ./big-video.mkv
+  connected --json send "My Phone" ./report.pdf"#
+        }
+        "transfers" => {
+            r#"connected transfers — show active transfers and history
+
+Examples:
+  connected transfers
+  connected transfers --active
+  connected transfers --json --limit 20"#
+        }
+        "cancel" => {
+            r#"connected cancel — cancel an active transfer
+
+Accepts a full transfer ID or a unique prefix.
+
+Example:
+  connected transfers --active
+  connected cancel 9cf76300"#
+        }
+        "grants" | "grant" => {
+            r#"connected grants — control optional server permissions
+
+Trusted devices can always send/receive files. Server extras are explicit:
+  status.read  — Server Info / status
+  shares.read  — browse and download configured shares
+  inbox.read   — browse and download files in the server inbox
+
+Examples:
+  connected grants
+  connected grants set "My Phone" status.read shares.read inbox.read
+  connected grants set "My Phone" status.read shares.read
+  connected grants set "My Phone"    # remove all optional grants"#
+        }
+        "forget" | "unpair" => {
+            r#"connected forget — remove trust from a device
+
+Stops sharing with the device and removes its server grants. The device will
+need to pair again. `unpair` is an alias.
+
+Examples:
+  connected devices
+  connected forget "Old Phone"
+  connected unpair "Old Phone""#
+        }
+        "start" => {
+            r#"connected start — start the Connected server service
+
+Starts the systemd user service and waits until the daemon is ready. If the
+service is not installed yet, run `connected setup` first.
+
+Example:
+  connected start"#
+        }
+        "stop" => {
+            r#"connected stop — stop the running server
+
+Stops the systemd user service, or shuts down a manually started daemon. The
+autostart setting is not changed; the server will start again at next login if
+autostart is enabled. Use `connected disable autostart` to turn that off.
+
+Example:
+  connected stop"#
+        }
+        "restart" => {
+            r#"connected restart — restart the server service
+
+Useful after changing config.toml. Waits until the daemon is ready again.
+
+Example:
+  connected restart"#
+        }
+        "logs" => {
+            r#"connected logs — follow server logs
+
+Shows recent log lines and follows new ones. Ctrl-C stops only the log view;
+the server keeps running.
+
+Examples:
+  connected logs
+  connected logs --lines 200
+  connected logs --no-follow"#
+        }
+        "enable" => {
+            r#"connected enable autostart — start the server automatically at login
+
+Enables the systemd user service without changing whether it is running now.
+
+Example:
+  connected enable autostart"#
+        }
+        "disable" => {
+            r#"connected disable autostart — stop starting automatically at login
+
+The currently running server keeps running. Use `connected stop` to stop it now,
+or `connected enable autostart` to turn autostart back on.
+
+Example:
+  connected disable autostart
+  connected stop"#
+        }
+        "autostart" => {
+            r#"connected autostart — show whether startup at login is enabled
+
+Examples:
+  connected autostart
+  connected enable autostart
+  connected disable autostart"#
+        }
+        "events" => {
+            r#"connected events — stream live daemon events
+
+Events include pairing requests, device trust changes, and transfer activity.
+Ctrl-C stops only the stream.
+
+Examples:
+  connected events
+  connected --json events"#
+        }
+        "config" => {
+            r#"connected config — validate or initialize config.toml manually
+
+Most users should use `connected setup` instead.
+
+Examples:
+  connected config check
+  connected config init"#
+        }
+        _ => return None,
+    };
+    Some(text)
+}
+
+fn run_help(topic: Option<String>) -> Result<(), CliFailure> {
+    match topic {
+        None => {
+            print!("{}", help_overview());
+            Ok(())
+        }
+        Some(topic) => match help_topic(topic.trim_start_matches("connected ")) {
+            Some(text) => {
+                println!("{text}");
+                Ok(())
+            }
+            None => Err(CliFailure::new(
+                EXIT_REQUEST_FAILED,
+                format!(
+                    "unknown help topic '{}'. Run `connected help` to see available commands.",
+                    topic
+                ),
+            )),
+        },
+    }
+}
+
+fn systemctl_user_output(args: &[&str]) -> Result<std::process::Output, CliFailure> {
+    std::process::Command::new("systemctl")
+        .arg("--user")
+        .args(args)
+        .output()
+        .map_err(|error| {
+            CliFailure::new(EXIT_FAILURE, format!("systemctl is unavailable: {error}"))
+        })
+}
+
+fn systemctl_error_detail(output: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let detail = if !stderr.trim().is_empty() {
+        stderr.trim().to_string()
+    } else {
+        stdout.trim().to_string()
+    };
+    if detail.is_empty() {
+        "no error output".to_string()
+    } else {
+        detail
+    }
+}
+
+async fn run_start(json: bool, overrides: RuntimeOverrides) -> Result<(), CliFailure> {
+    let context = client_context(overrides)?;
+    let output = systemctl_user_output(&["start", SERVICE_NAME])?;
+    if !output.status.success() {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            format!(
+                "could not start the server service: {}. Run `connected setup` if it has not been set up yet.",
+                systemctl_error_detail(&output)
+            ),
+        ));
+    }
+    if !daemon_ready(&context.socket, Duration::from_secs(8)).await {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "the service was started but the daemon did not become ready; run `connected logs` to inspect it",
+        ));
+    }
+    if json {
+        print_json(&json!({ "running": true }))?;
+    } else {
+        println!("Server started.");
+    }
+    Ok(())
+}
+
+async fn run_stop(json: bool, overrides: RuntimeOverrides) -> Result<(), CliFailure> {
+    let explicit_socket = overrides.socket.is_some();
+    let mut stopped = if explicit_socket {
+        // An explicit --socket targets that daemon directly; tests and custom
+        // deployments must not stop the user's systemd service.
+        false
+    } else {
+        matches!(
+            systemctl_user_output(&["stop", SERVICE_NAME]),
+            Ok(output) if output.status.success()
+        )
+    };
+    if !stopped && let Ok(context) = resolve_context(&overrides) {
+        stopped = transport::call(&context.paths.socket_path, Request::Shutdown)
+            .await
+            .is_ok();
+    }
+    if json {
+        print_json(&json!({ "stopped": stopped }))?;
+    } else if stopped {
+        println!("Server stopped.");
+    } else {
+        println!("Server is already stopped.");
+    }
+    Ok(())
+}
+
+async fn run_restart(json: bool, overrides: RuntimeOverrides) -> Result<(), CliFailure> {
+    let context = client_context(overrides)?;
+    let output = systemctl_user_output(&["restart", SERVICE_NAME])?;
+    if !output.status.success() {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            format!(
+                "could not restart the server service: {}. Run `connected setup` if it has not been set up yet.",
+                systemctl_error_detail(&output)
+            ),
+        ));
+    }
+    if !daemon_ready(&context.socket, Duration::from_secs(8)).await {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "the service restarted but the daemon did not become ready; run `connected logs` to inspect it",
+        ));
+    }
+    if json {
+        print_json(&json!({ "running": true, "restarted": true }))?;
+    } else {
+        println!("Server restarted.");
+    }
+    Ok(())
+}
+
+fn run_logs(lines: usize, follow: bool) -> Result<(), CliFailure> {
+    let mut command = std::process::Command::new("journalctl");
+    command
+        .args(["--user", "-u", SERVICE_NAME, "-n"])
+        .arg(lines.to_string());
+    if follow {
+        command.arg("-f");
+    }
+    let status = command.status().map_err(|error| {
+        CliFailure::new(EXIT_FAILURE, format!("journalctl is unavailable: {error}"))
+    })?;
+    if status.success() || status.code() == Some(130) {
+        Ok(())
+    } else {
+        Err(CliFailure::new(
+            EXIT_FAILURE,
+            "could not read server logs; check `journalctl --user -u connected-daemon`",
+        ))
+    }
+}
+
+fn run_autostart_status(json: bool) -> Result<(), CliFailure> {
+    let output = systemctl_user_output(&["is-enabled", SERVICE_NAME])?;
+    let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let enabled = matches!(state.as_str(), "enabled" | "enabled-runtime" | "static");
+    if json {
+        print_json(&json!({
+            "autostart": enabled,
+            "state": state,
+            "known": output.status.success(),
+        }))?;
+    } else if !output.status.success() && state.is_empty() {
+        println!("Autostart is not configured. Run `connected setup` first.");
+    } else if enabled {
+        println!("Autostart is enabled. The server starts automatically when you log in.");
+    } else {
+        println!(
+            "Autostart is disabled. Run `connected enable autostart` to start automatically at login."
+        );
+    }
+    Ok(())
+}
+
+fn run_set_autostart(enable: bool, json: bool) -> Result<(), CliFailure> {
+    let verb = if enable { "enable" } else { "disable" };
+    let output = systemctl_user_output(&[verb, SERVICE_NAME])?;
+    if !output.status.success() {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            format!(
+                "could not {verb} autostart: {}. Run `connected setup` first if the service is not installed.",
+                systemctl_error_detail(&output)
+            ),
+        ));
+    }
+    if json {
+        print_json(&json!({ "autostart": enable }))?;
+    } else if enable {
+        println!("Autostart enabled. The server will start automatically when you log in.");
+    } else {
+        println!(
+            "Autostart disabled. The server is still running; use `connected stop` to stop it now."
+        );
+    }
+    Ok(())
 }
 
 fn client_context(overrides: RuntimeOverrides) -> Result<ClientContext, CliFailure> {
@@ -709,7 +1243,7 @@ async fn run_setup(
     if ready {
         println!("\nDaemon is ready.");
         println!(
-            "Pair a phone/computer from the Connected app, or keep `connected pair --listen` open."
+            "Pair a phone/computer from the Connected app, or run `connected pair` in another terminal."
         );
     } else {
         println!("\nDaemon is not running yet.");
@@ -1924,20 +2458,6 @@ async fn run_events(json: bool, context: &ClientContext) -> Result<(), CliFailur
             Ok(None) => return Ok(()),
             Err(error) => return Err(CliFailure::from(error)),
         }
-    }
-}
-
-async fn run_stop(json: bool, context: &ClientContext) -> Result<(), CliFailure> {
-    match context.call(Request::Shutdown).await? {
-        Response::Ok => {
-            if json {
-                print_json(&json!({ "stopped": true }))?;
-            } else {
-                println!("Shutdown requested.");
-            }
-            Ok(())
-        }
-        other => Err(unexpected(other)),
     }
 }
 
