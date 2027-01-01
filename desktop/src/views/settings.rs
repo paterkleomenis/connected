@@ -253,7 +253,7 @@ impl App {
                                     .h(px(36.0))
                                     .px(px(16.0))
                                     .rounded(px(999.0))
-                                    .bg(theme.accent)
+                                    .bg(theme.success)
                                     .flex()
                                     .items_center()
                                     .text_size(px(theme.text_sm))
