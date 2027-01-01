@@ -865,9 +865,68 @@ fn mode_status_detects_desktop_headless_and_saved_preference() {
 }
 
 #[test]
+fn setup_accepts_name_as_positional_or_option_and_rejects_both() {
+    let root = test_root("setup-name");
+    let config = root.join("server.toml");
+    let run = |args: &[&str]| {
+        let mut command = Command::new(CONNECTED);
+        clean_env(&mut command);
+        command
+            .arg("--config")
+            .arg(&config)
+            .arg("--socket")
+            .arg(root.join("setup.sock"))
+            .args(["--json", "setup", "--yes", "--no-service"])
+            .args(args)
+            .output()
+            .expect("run setup name test")
+    };
+
+    let positional = run(&[
+        "Positional Server",
+        "--inbox",
+        root.join("Inbox1").to_str().unwrap(),
+        "--share",
+        root.join("Share1").to_str().unwrap(),
+    ]);
+    assert!(positional.status.success(), "{positional:?}");
+    let value: Value = serde_json::from_slice(&positional.stdout).unwrap();
+    assert_eq!(value["name"], "Positional Server");
+
+    let conflict = run(&[
+        "Positional Again",
+        "--name",
+        "Flag Name",
+        "--inbox",
+        root.join("Inbox2").to_str().unwrap(),
+        "--share",
+        root.join("Share2").to_str().unwrap(),
+        "--force",
+    ]);
+    assert!(!conflict.status.success());
+    assert_eq!(conflict.status.code(), Some(2));
+
+    let flag = run(&[
+        "--name",
+        "Flag Server",
+        "--inbox",
+        root.join("Inbox3").to_str().unwrap(),
+        "--share",
+        root.join("Share3").to_str().unwrap(),
+        "--force",
+    ]);
+    assert!(flag.status.success(), "{flag:?}");
+    let value: Value = serde_json::from_slice(&flag.stdout).unwrap();
+    assert_eq!(value["name"], "Flag Server");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
 fn one_command_setup_creates_ready_server_workspace() {
     let root = test_root("setup-command");
     let config = root.join("server.toml");
+    let socket = root.join("daemon.sock");
     let inbox = root.join("Inbox");
     let share = root.join("Share");
     let port = free_port();
@@ -878,6 +937,8 @@ fn one_command_setup_creates_ready_server_workspace() {
         command
             .arg("--config")
             .arg(&config)
+            .arg("--socket")
+            .arg(&socket)
             .args(["--json", "setup", "--yes", "--no-service"])
             .args(extra)
             .output()
@@ -886,7 +947,6 @@ fn one_command_setup_creates_ready_server_workspace() {
 
     let port_string = port.to_string();
     let output = run_setup(&[
-        "--name",
         "Easy Server",
         "--inbox",
         inbox.to_str().unwrap(),
@@ -924,7 +984,6 @@ fn one_command_setup_creates_ready_server_workspace() {
     );
 
     // The generated config starts the daemon with no manual editing.
-    let socket = root.join("daemon.sock");
     let log_path = root.join("daemon.log");
     let log = File::create(&log_path).unwrap();
     let stderr = log.try_clone().unwrap();

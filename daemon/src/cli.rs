@@ -59,6 +59,9 @@ enum Command {
     },
     /// One-command server setup: workspace, config, service, and optional pairing.
     Setup {
+        /// Optional server display name (same as --name).
+        #[arg(value_name = "NAME", conflicts_with = "name")]
+        display_name: Option<String>,
         /// Accept all defaults without prompting (implies no interactive pairing).
         #[arg(long)]
         yes: bool,
@@ -350,6 +353,7 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
         Command::Help { topic } => run_help(topic),
         Command::Config { action } => run_config(config, socket, json, action),
         Command::Setup {
+            display_name,
             yes,
             name,
             port,
@@ -360,7 +364,17 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
             pair,
         } => {
             run_setup(
-                config, socket, json, yes, name, port, inbox, share, no_service, force, pair,
+                config,
+                socket,
+                json,
+                yes,
+                name.or(display_name),
+                port,
+                inbox,
+                share,
+                no_service,
+                force,
+                pair,
             )
             .await
         }
@@ -519,6 +533,7 @@ starts the systemd user service, and offers to approve the first pairing.
 
 Examples:
   connected setup
+  connected setup "Living Room Server"
   connected setup --name "Living Room Server"
   connected setup --inbox /srv/connected/inbox --share /srv/connected/shared
   connected setup --no-service     # config/workspace only; start connectedd yourself
