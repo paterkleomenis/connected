@@ -130,6 +130,10 @@ impl TestDaemon {
         let stderr = log.try_clone().expect("clone log handle");
         let mut command = Command::new(CONNECTEDD);
         clean_env(&mut command);
+        command.env(
+            "CONNECTED_NODE_LOCK",
+            self.paths.runtime.parent().unwrap().join("mode.lock"),
+        );
         command
             .arg("--config")
             .arg(&self.paths.config)
@@ -799,26 +803,27 @@ fn port_fallback_logs_guidance_when_another_instance_holds_the_port() {
 fn mode_status_detects_desktop_headless_and_saved_preference() {
     let root = test_root("mode-status");
     let mode_file = root.join("mode");
+    let runtime_dir = root.join("run");
+    std::fs::create_dir_all(&runtime_dir).unwrap();
+    std::fs::write(runtime_dir.join("wayland-test"), b"").unwrap();
 
-    let run = |display: Option<&str>, args: &[&str]| {
+    let run = |graphical: bool, args: &[&str]| {
         let mut command = Command::new(CONNECTED);
         clean_env(&mut command);
         command.env("CONNECTED_MODE_FILE", &mode_file);
         command.env("CONNECTED_NODE_LOCK", root.join("node.lock"));
-        match display {
-            Some(value) => {
-                command.env("DISPLAY", value);
-                command.env("WAYLAND_DISPLAY", "");
-            }
-            None => {
-                command.env("DISPLAY", "");
-                command.env("WAYLAND_DISPLAY", "");
-            }
+        command.env("XDG_RUNTIME_DIR", &runtime_dir);
+        if graphical {
+            command.env("WAYLAND_DISPLAY", "wayland-test");
+            command.env("DISPLAY", "");
+        } else {
+            command.env("DISPLAY", "");
+            command.env("WAYLAND_DISPLAY", "");
         }
         command.args(args).output().expect("run connected mode")
     };
 
-    let headless = run(None, &["--json", "mode"]);
+    let headless = run(false, &["--json", "mode"]);
     assert!(headless.status.success(), "{headless:?}");
     let headless_json: Value = serde_json::from_slice(&headless.stdout).expect("mode JSON");
     assert_eq!(headless_json["mode"], "server");
@@ -826,13 +831,13 @@ fn mode_status_detects_desktop_headless_and_saved_preference() {
     assert!(headless_json["saved_mode"].is_null());
 
     std::fs::write(&mode_file, "desktop\n").unwrap();
-    let still_headless = run(None, &["--json", "mode"]);
+    let still_headless = run(false, &["--json", "mode"]);
     let still_headless_json: Value =
         serde_json::from_slice(&still_headless.stdout).expect("mode JSON");
     assert_eq!(still_headless_json["mode"], "server");
     assert_eq!(still_headless_json["saved_mode"], "desktop");
 
-    let graphical = run(Some(":99"), &["--json", "mode"]);
+    let graphical = run(true, &["--json", "mode"]);
     let graphical_json: Value = serde_json::from_slice(&graphical.stdout).expect("mode JSON");
     assert_eq!(graphical_json["mode"], "desktop");
     assert_eq!(graphical_json["graphical_session"], true);
@@ -841,7 +846,9 @@ fn mode_status_detects_desktop_headless_and_saved_preference() {
         .env("CONNECTED_MODE_FILE", &mode_file)
         .env("CONNECTED_NODE_LOCK", root.join("node.lock"))
         .env("CONNECTED_MODE", "server")
-        .env("DISPLAY", ":99")
+        .env("XDG_RUNTIME_DIR", &runtime_dir)
+        .env("WAYLAND_DISPLAY", "wayland-test")
+        .env("DISPLAY", "")
         .args(["--json", "mode"])
         .output()
         .expect("run connected mode override");
@@ -989,6 +996,7 @@ fn one_command_setup_creates_ready_server_workspace() {
     let stderr = log.try_clone().unwrap();
     let mut command = Command::new(CONNECTEDD);
     clean_env(&mut command);
+    command.env("CONNECTED_NODE_LOCK", root.join("mode.lock"));
     command
         .arg("--config")
         .arg(&config)
@@ -1359,6 +1367,10 @@ fn single_instance_stale_socket_and_config_workflow() {
     let stderr = log.try_clone().unwrap();
     let mut command = Command::new(CONNECTEDD);
     clean_env(&mut command);
+    command.env(
+        "CONNECTED_NODE_LOCK",
+        daemon.paths.runtime.parent().unwrap().join("mode.lock"),
+    );
     command
         .arg("--config")
         .arg(&daemon.paths.config)

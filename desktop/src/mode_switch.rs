@@ -77,6 +77,18 @@ fn spawn_connected_cli(args: &[&str], log_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+pub fn supported() -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    if connected_core::update::is_running_as_appimage()
+        || connected_core::update::is_installed_via_flatpak()
+    {
+        return false;
+    }
+    find_sibling_or_path("connected").is_some() && find_sibling_or_path("connectedd").is_some()
+}
+
 pub fn begin_switch_to_server() -> Result<(), String> {
     if find_sibling_or_path("connected").is_none() {
         return Err(
@@ -96,6 +108,14 @@ pub fn begin_switch_to_server() -> Result<(), String> {
 }
 
 pub fn begin_switch_to_desktop() -> Result<(), String> {
+    if connected_core::update::is_running_as_appimage()
+        || connected_core::update::is_installed_via_flatpak()
+    {
+        return Err(
+            "Switching modes requires the full Connected Linux package (Desktop + Server & CLI). AppImage and Flatpak builds are Desktop-only."
+                .to_string(),
+        );
+    }
     spawn_connected_cli(&["mode", "desktop", "--launch"], &mode_switch_log_path())
 }
 

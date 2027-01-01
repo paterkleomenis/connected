@@ -227,7 +227,20 @@ pub async fn run(args: DaemonArgs) -> Result<()> {
     ensure_dir(&paths.core_storage)?;
     ensure_dir(&paths.inbox)?;
 
-    let _instance_lock = connected_core::NodeLock::acquire_at(&paths.lock_file, AppMode::Server)?;
+    // Acquire the per-user shared node lock first so a Desktop process (or an
+    // old daemon holding connected-daemon.lock) blocks startup, then keep a
+    // runtime-directory instance lock for custom --runtime-dir deployments.
+    let shared_lock_path = connected_core::mode::node_lock_path();
+    let _shared_mode_lock =
+        connected_core::NodeLock::acquire_at(&shared_lock_path, AppMode::Server)?;
+    let _instance_lock = if paths.lock_file == shared_lock_path {
+        None
+    } else {
+        Some(connected_core::NodeLock::acquire_at(
+            &paths.lock_file,
+            AppMode::Server,
+        )?)
+    };
 
     let config = &context.config;
     let name = config.resolved_name();

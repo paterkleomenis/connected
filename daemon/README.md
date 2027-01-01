@@ -25,8 +25,11 @@ same `connected-core` crate** in this repository:
   graphical session opens Desktop; on a headless machine the same install
   works as the Server & CLI.
 - Desktop and Server never run at the same time. They share an exclusive
-  per-user node lock (`$XDG_RUNTIME_DIR/connected-node.lock`). Switching modes
-  stops the other mode first, so there is no UDP port or identity collision.
+  per-user node lock (`$XDG_RUNTIME_DIR/connected-node.lock`) and also honor
+  the legacy `connected-daemon.lock` during upgrades. Switching modes stops
+  the other mode first, so there is no UDP port or identity collision.
+- AppImage and Flatpak builds remain Desktop-only; switching modes requires
+  the unified Linux package containing both Desktop and Server & CLI binaries.
 
 ## Install and run
 
@@ -46,11 +49,12 @@ cd connected-linux-x86_64
 It installs `connected`, `connectedd`, and `connected-desktop`. The same
 binaries choose the mode automatically:
 
-- With a graphical session (`DISPLAY` or `WAYLAND_DISPLAY` is set), Desktop
-  mode is used. In Connected Desktop, **Settings → Mode** can switch this
-  computer to Server & CLI mode.
-- Without a graphical session, Server & CLI mode is used automatically. Run
-  `connected setup` to create the server workspace, configuration, and
+- With a local graphical session (a local Wayland socket in
+  `$XDG_RUNTIME_DIR` or a local X11 display socket), Desktop mode is used. In
+  Connected Desktop, **Settings → Mode** can switch this computer to Server &
+  CLI mode. SSH sessions with only X11 forwarding count as headless.
+- Without a local graphical session, Server & CLI mode is used automatically.
+  Run `connected setup` to create the server workspace, configuration, and
   per-user systemd service.
 
 Switch modes explicitly at any time:
@@ -345,7 +349,7 @@ Default paths (all can be overridden for tests or custom deployments):
 | Identity and known peers | `$XDG_DATA_HOME/connected-daemon/core/` |
 | Default inbox | `$XDG_DATA_HOME/connected-daemon/inbox/` |
 | Transfer history | `$XDG_STATE_HOME/connected-daemon/history.json` |
-| Socket and lock | `$XDG_RUNTIME_DIR/connected-daemon.sock` and `.lock` |
+| Socket and lock | `$XDG_RUNTIME_DIR/connected-daemon.sock` and `connected-node.lock` |
 
 `connected config init` writes a documented example config; `connected config
 check` validates it without starting the daemon. `connectedd --check-config`

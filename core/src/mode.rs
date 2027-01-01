@@ -74,10 +74,81 @@ pub enum NodeLockError {
 /// uses the default path returned by [`node_lock_path`]. On a normal Linux
 /// user session both resolve to
 /// `$XDG_RUNTIME_DIR/connected-node.lock`.
+///
+/// The legacy `connected-daemon.lock` file next to the primary lock is also
+/// acquired/checked so upgrading from an older daemon that is still running
+/// cannot accidentally allow Desktop and Server to run together.
 pub struct NodeLock {
-    _file: File,
+    _files: Vec<File>,
     path: PathBuf,
     mode: AppMode,
+}
+
+fn legacy_lock_path_for(path: &Path) -> Option<PathBuf> {
+    let parent = path.parent()?;
+    let legacy = parent.join("connected-daemon.lock");
+    (legacy != path).then_some(legacy)
+}
+
+fn open_lock_file(path: &Path) -> Result<File, NodeLockError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|source| NodeLockError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(|source| NodeLockError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+fn read_file_holder(file: &mut File) -> String {
+    let mut holder = String::new();
+    let _ = file.seek(SeekFrom::Start(0));
+    let _ = file.read_to_string(&mut holder);
+    let holder = holder.trim();
+    if holder.is_empty() {
+        "unknown process".to_string()
+    } else {
+        holder.to_string()
+    }
+}
+
+fn try_acquire_file(path: &Path, mode: AppMode) -> Result<File, NodeLockError> {
+    let mut file = open_lock_file(path)?;
+    match file.try_lock_exclusive() {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            let holder = read_file_holder(&mut file);
+            return Err(NodeLockError::Busy(holder));
+        }
+        Err(source) => {
+            return Err(NodeLockError::Io {
+                path: path.to_path_buf(),
+                source,
+            });
+        }
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+
+    let _ = file.set_len(0);
+    let _ = file.seek(SeekFrom::Start(0));
+    let _ = writeln!(file, "pid={} mode={}", std::process::id(), mode.as_str());
+    let _ = file.flush();
+    Ok(file)
 }
 
 impl NodeLock {
@@ -86,59 +157,19 @@ impl NodeLock {
     }
 
     pub fn acquire_at(path: &Path, mode: AppMode) -> Result<Self, NodeLockError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|source| NodeLockError::Io {
-                path: path.to_path_buf(),
-                source,
-            })?;
+        let mut paths = Vec::new();
+        if let Some(legacy) = legacy_lock_path_for(path) {
+            paths.push(legacy);
         }
+        paths.push(path.to_path_buf());
 
-        let mut options = OpenOptions::new();
-        options.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
+        let mut files = Vec::with_capacity(paths.len());
+        for lock_path in paths {
+            files.push(try_acquire_file(&lock_path, mode)?);
         }
-        let mut file = options.open(path).map_err(|source| NodeLockError::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-
-        match file.try_lock_exclusive() {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                let mut holder = String::new();
-                let _ = file.read_to_string(&mut holder);
-                let holder = holder.trim();
-                let holder = if holder.is_empty() {
-                    "unknown process".to_string()
-                } else {
-                    holder.to_string()
-                };
-                return Err(NodeLockError::Busy(holder));
-            }
-            Err(source) => {
-                return Err(NodeLockError::Io {
-                    path: path.to_path_buf(),
-                    source,
-                });
-            }
-        }
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
-        }
-
-        let _ = file.set_len(0);
-        let _ = file.seek(SeekFrom::Start(0));
-        let _ = writeln!(file, "pid={} mode={}", std::process::id(), mode.as_str());
-        let _ = file.flush();
 
         Ok(Self {
-            _file: file,
+            _files: files,
             path: path.to_path_buf(),
             mode,
         })
@@ -152,25 +183,33 @@ impl NodeLock {
         &self.path
     }
 
-    /// Return true if another process currently holds the node lock at `path`.
+    /// Return true if another process currently holds the node lock at `path`
+    /// (including the legacy lock file used by older daemon versions).
     pub fn is_locked_at(path: &Path) -> bool {
-        let Ok(file) = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(path)
-        else {
-            return false;
-        };
-        match file.try_lock_exclusive() {
-            Ok(()) => {
-                let _ = fs2::FileExt::unlock(&file);
-                false
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => true,
-            Err(_) => false,
+        if single_file_is_locked(path) {
+            return true;
         }
+        legacy_lock_path_for(path).is_some_and(|legacy| single_file_is_locked(&legacy))
+    }
+}
+
+fn single_file_is_locked(path: &Path) -> bool {
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+    else {
+        return false;
+    };
+    match file.try_lock_exclusive() {
+        Ok(()) => {
+            let _ = fs2::FileExt::unlock(&file);
+            false
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => true,
+        Err(_) => false,
     }
 }
 
@@ -232,12 +271,54 @@ fn env_path(name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+#[cfg(target_os = "linux")]
+fn wayland_display_path(display: &std::ffi::OsStr, runtime_dir: Option<&Path>) -> Option<PathBuf> {
+    if display.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(display);
+    if path.is_absolute() {
+        return Some(path);
+    }
+    runtime_dir.map(|base| base.join(path))
+}
+
+#[cfg(target_os = "linux")]
+fn local_x11_display_number(display: &std::ffi::OsStr) -> Option<u32> {
+    let display = display.to_str()?;
+    // host:display, localhost:10, TCP-forwarded X11 etc. are not a local
+    // desktop session.
+    let local = display
+        .strip_prefix("unix:")
+        .or_else(|| display.strip_prefix(':'))?;
+    local.split('.').next()?.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+fn x11_socket_exists(number: u32) -> bool {
+    let path = format!("/tmp/.X11-unix/X{number}");
+    fs::metadata(path)
+        .map(|metadata| {
+            use std::os::unix::fs::FileTypeExt;
+            metadata.file_type().is_socket()
+        })
+        .unwrap_or(false)
+}
+
 pub fn graphical_session_available() -> bool {
     #[cfg(target_os = "linux")]
     {
-        ["WAYLAND_DISPLAY", "DISPLAY"]
-            .iter()
-            .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").and_then(|value| {
+            wayland_display_path(&value, dirs::runtime_dir().as_deref())
+                .filter(|path| fs::metadata(path).is_ok())
+        });
+        if wayland.is_some() {
+            return true;
+        }
+        std::env::var_os("DISPLAY")
+            .as_deref()
+            .and_then(local_x11_display_number)
+            .is_some_and(x11_socket_exists)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -306,13 +387,23 @@ pub fn node_lock_holder() -> Option<String> {
 }
 
 pub fn node_lock_holder_at(path: &Path) -> Option<String> {
-    let raw = fs::read_to_string(path).ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
+    let read_trimmed = |candidate: &Path| {
+        let raw = fs::read_to_string(candidate).ok()?;
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| trimmed.to_string())
+    };
+    if single_file_is_locked(path)
+        && let Some(holder) = read_trimmed(path)
+    {
+        return Some(holder);
     }
+    if let Some(legacy) = legacy_lock_path_for(path)
+        && single_file_is_locked(&legacy)
+        && let Some(holder) = read_trimmed(&legacy)
+    {
+        return Some(holder);
+    }
+    read_trimmed(path)
 }
 
 #[cfg(test)]
@@ -348,6 +439,53 @@ mod tests {
             AppMode::Desktop
         );
         assert_eq!(resolve_mode(None, None, true), AppMode::Desktop);
+    }
+
+    #[test]
+    fn legacy_daemon_lock_blocks_new_node_lock() {
+        let dir = std::env::temp_dir().join(format!(
+            "connected-mode-legacy-lock-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let legacy = dir.join("connected-daemon.lock");
+        let lock = try_acquire_file(&legacy, AppMode::Server).unwrap();
+
+        let path = dir.join("connected-node.lock");
+        let error = NodeLock::acquire_at(&path, AppMode::Desktop)
+            .err()
+            .expect("legacy daemon lock must block desktop");
+        assert!(error.to_string().contains("already running"), "{error}");
+        assert!(NodeLock::is_locked_at(&path));
+
+        drop(lock);
+        let acquired = NodeLock::acquire_at(&path, AppMode::Desktop).unwrap();
+        assert_eq!(acquired.mode(), AppMode::Desktop);
+        drop(acquired);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_graphical_session_requires_local_socket_candidates() {
+        use std::ffi::OsStr;
+        assert_eq!(local_x11_display_number(OsStr::new(":0")), Some(0));
+        assert_eq!(local_x11_display_number(OsStr::new(":1.0")), Some(1));
+        assert_eq!(local_x11_display_number(OsStr::new("unix:2.0")), Some(2));
+        assert_eq!(local_x11_display_number(OsStr::new("localhost:10.0")), None);
+        assert_eq!(local_x11_display_number(OsStr::new("192.168.1.5:0")), None);
+        assert_eq!(local_x11_display_number(OsStr::new("garbage")), None);
+
+        let runtime = Path::new("/run/user/1000");
+        assert_eq!(
+            wayland_display_path(OsStr::new("wayland-0"), Some(runtime)),
+            Some(runtime.join("wayland-0"))
+        );
+        assert_eq!(
+            wayland_display_path(OsStr::new("/tmp/wayland-test"), Some(runtime)),
+            Some(PathBuf::from("/tmp/wayland-test"))
+        );
+        assert_eq!(wayland_display_path(OsStr::new(""), Some(runtime)), None);
+        assert_eq!(wayland_display_path(OsStr::new("wayland-0"), None), None);
     }
 
     #[test]

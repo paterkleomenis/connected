@@ -233,7 +233,8 @@ impl App {
             .child(info_card(theme, IconName::Refresh, "Updates", update_items));
 
         #[cfg(target_os = "linux")]
-        let cards = cards.child(info_card(
+        let cards = if crate::mode_switch::supported() {
+            cards.child(info_card(
             theme,
             IconName::Desktop,
             "Mode",
@@ -280,7 +281,10 @@ impl App {
                     ),
                 ),
             ],
-        ));
+        ))
+        } else {
+            cards
+        };
 
         #[cfg(target_os = "windows")]
         let cards = cards.when_some(

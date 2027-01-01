@@ -122,6 +122,14 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     let node_lock: Option<connected_core::NodeLock> = None;
 
+    // Keep the lock alive for the entire process lifetime. The `.run()`
+    // callback returns after starting the event loop, so a local captured in
+    // that closure would release the lock far too early.
+    static NODE_LOCK: std::sync::OnceLock<connected_core::NodeLock> = std::sync::OnceLock::new();
+    if let Some(lock) = node_lock {
+        let _ = NODE_LOCK.set(lock);
+    }
+
     let desktop_active =
         runtime_mode == connected_core::AppMode::Desktop && state::mode_blocked_reason().is_none();
     if launched_from_autostart && !desktop_active {
@@ -163,7 +171,6 @@ fn main() {
     let icon = app_icon();
 
     build_application(&icon, launched_from_autostart).run(move |cx| {
-        let _keep_node_lock = node_lock;
         theme::init(cx);
         #[cfg(target_os = "macos")]
         set_menus(cx);

@@ -287,13 +287,21 @@ impl CliFailure {
 impl From<ClientError> for CliFailure {
     fn from(error: ClientError) -> Self {
         match error {
-            ClientError::Unavailable(message) => Self::new(
-                EXIT_DAEMON_UNAVAILABLE,
-                format!(
-                    "cannot reach connectedd: {message}; is the daemon running? \
-                     Try `systemctl --user start connected-daemon`"
-                ),
-            ),
+            ClientError::Unavailable(message) => {
+                let mode_hint = if mode::detect_mode() == AppMode::Desktop && desktop_socket_alive()
+                {
+                    " Connected is running in Desktop mode; run `connected mode server` to switch to Server & CLI mode."
+                } else {
+                    ""
+                };
+                Self::new(
+                    EXIT_DAEMON_UNAVAILABLE,
+                    format!(
+                        "cannot reach connectedd: {message}; is the daemon running? \
+                         Try `systemctl --user start connected-daemon`.{mode_hint}"
+                    ),
+                )
+            }
             ClientError::Protocol(message) => Self::new(EXIT_DAEMON_UNAVAILABLE, message),
             ClientError::Server { message, .. } => Self::new(EXIT_REQUEST_FAILED, message),
         }
@@ -1340,6 +1348,14 @@ async fn rollback_mode_server(
     desktop_was_running: bool,
     overrides: &RuntimeOverrides,
 ) {
+    if previous_saved == Some(AppMode::Server) {
+        let _ = systemctl_user_output(&["start", SERVICE_NAME]);
+    } else {
+        // A failed Desktop -> Server switch must not leave a newly installed
+        // enabled service behind to compete with Desktop at the next login.
+        let _ = systemctl_user_output(&["disable", "--now", SERVICE_NAME]);
+        let _ = systemctl_user_output(&["stop", SERVICE_NAME]);
+    }
     if let Ok(context) = resolve_context(overrides)
         && transport::call(&context.paths.socket_path, Request::Shutdown)
             .await
