@@ -4,6 +4,8 @@ use gpui::{
 
 use crate::app::{App, Dialog};
 use crate::components::controls::{ButtonVariant, button};
+#[cfg(target_os = "linux")]
+use crate::state;
 use crate::theme::Theme;
 
 impl App {
@@ -17,6 +19,7 @@ impl App {
         let body: AnyElement = match dialog {
             Dialog::None => return div().into_any_element(),
             Dialog::RenameDevice => self.rename_dialog_body(theme, window, cx),
+            Dialog::SwitchToServer => self.switch_to_server_dialog_body(theme, cx),
         };
 
         div()
@@ -103,6 +106,73 @@ impl App {
                 .child(
                     button(theme, "rename-save", "Save", ButtonVariant::Primary)
                         .on_click(cx.listener(|this, _, _, cx| this.commit_rename(cx))),
+                ),
+        )
+        .into_any_element()
+    }
+
+    fn switch_to_server_dialog_body(
+        &mut self,
+        theme: &Theme,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        Self::dialog_card(
+            theme,
+            "Switch to Server mode?",
+            "Connected Desktop will close, desktop autostart will be disabled, and this computer will run the headless server and CLI.",
+        )
+        .child(
+            div()
+                .text_size(px(theme.text_sm))
+                .line_height(px(20.0))
+                .text_color(theme.text_secondary)
+                .child(
+                    "Desktop and Server keep separate identities, pairings, grants, and history. \
+                     They never run at the same time. You can switch back later from Connected Desktop \
+                     or with `connected mode desktop --launch`.",
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .gap(px(8.0))
+                .child(
+                    button(theme, "mode-switch-cancel", "Cancel", ButtonVariant::Ghost)
+                        .on_click(cx.listener(|this, _, _, cx| this.close_dialog(cx))),
+                )
+                .child(
+                    button(
+                        theme,
+                        "mode-switch-confirm",
+                        "Switch to Server mode",
+                        ButtonVariant::Primary,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.dialog = Dialog::None;
+                        #[cfg(target_os = "linux")]
+                        match crate::mode_switch::begin_switch_to_server() {
+                            Ok(()) => {
+                                state::add_notification(
+                                    "Mode",
+                                    "Switching to Server mode… Connected Desktop will close.",
+                                    "",
+                                );
+                            }
+                            Err(error) => {
+                                state::add_notification(
+                                    "Mode Switch Failed",
+                                    &format!(
+                                        "{error} Details are written to {}.",
+                                        crate::mode_switch::mode_switch_log_hint()
+                                    ),
+                                    "",
+                                );
+                            }
+                        }
+                        cx.notify();
+                    })),
                 ),
         )
         .into_any_element()

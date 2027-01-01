@@ -9,6 +9,7 @@ pub mod events;
 pub mod file_transfer;
 pub mod filesystem;
 pub mod input;
+pub mod mode;
 pub mod security;
 pub mod server;
 pub mod telephony;
@@ -26,6 +27,7 @@ pub use input::{
     INPUT_PROTOCOL_VERSION, MAX_INPUT_EVENTS_PER_BATCH, MAX_INPUT_FRAME_SIZE, MAX_INPUT_TEXT_BYTES,
     RemoteInputError, RemoteInputEvent, RemoteInputMessage,
 };
+pub use mode::{AppMode, NodeLock, NodeLockError};
 pub use security::{PeerInfo, PeerStatus};
 pub use server::{
     NodeInfo, ServerRequest, ServerResponse, ServerRpcProvider, ServerStatus, ShareMode,

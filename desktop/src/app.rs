@@ -63,6 +63,7 @@ impl View {
 pub enum Dialog {
     None,
     RenameDevice,
+    SwitchToServer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +128,7 @@ pub struct App {
     pub(crate) discovery_active: bool,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) dialog: Dialog,
+    pub(crate) mode_error: Option<String>,
     pub(crate) phone_tab: PhoneTab,
     pub(crate) selected_conversation: Option<String>,
     pub(crate) messages_scroll: gpui::ScrollHandle,
@@ -239,6 +241,7 @@ impl App {
             discovery_active,
             theme_mode,
             dialog: Dialog::None,
+            mode_error: None,
             phone_tab: PhoneTab::Messages,
             selected_conversation: None,
             messages_scroll: gpui::ScrollHandle::new(),
@@ -745,6 +748,10 @@ impl App {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        let blocked_reason = state::mode_blocked_reason();
+        if state::runtime_mode() == connected_core::AppMode::Server || blocked_reason.is_some() {
+            return self.render_mode_screen(theme, window, cx, blocked_reason);
+        }
         let titlebar = (!cfg!(target_os = "macos")
             || (!window.is_fullscreen() && !window.is_simple_fullscreen()))
         .then(|| self.render_titlebar(theme, window).into_any_element());

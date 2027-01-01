@@ -41,6 +41,9 @@ fn clean_env(command: &mut Command) {
         "CONNECTED_DAEMON_DATA_DIR",
         "CONNECTED_DAEMON_STATE_DIR",
         "CONNECTED_DAEMON_RUNTIME_DIR",
+        "CONNECTED_MODE",
+        "CONNECTED_MODE_FILE",
+        "CONNECTED_NODE_LOCK",
         "RUST_LOG",
     ] {
         command.env_remove(key);
@@ -789,6 +792,75 @@ fn port_fallback_logs_guidance_when_another_instance_holds_the_port() {
 
     drop(blocker);
     daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn mode_status_detects_desktop_headless_and_saved_preference() {
+    let root = test_root("mode-status");
+    let mode_file = root.join("mode");
+
+    let run = |display: Option<&str>, args: &[&str]| {
+        let mut command = Command::new(CONNECTED);
+        clean_env(&mut command);
+        command.env("CONNECTED_MODE_FILE", &mode_file);
+        command.env("CONNECTED_NODE_LOCK", root.join("node.lock"));
+        match display {
+            Some(value) => {
+                command.env("DISPLAY", value);
+                command.env("WAYLAND_DISPLAY", "");
+            }
+            None => {
+                command.env("DISPLAY", "");
+                command.env("WAYLAND_DISPLAY", "");
+            }
+        }
+        command.args(args).output().expect("run connected mode")
+    };
+
+    let headless = run(None, &["--json", "mode"]);
+    assert!(headless.status.success(), "{headless:?}");
+    let headless_json: Value = serde_json::from_slice(&headless.stdout).expect("mode JSON");
+    assert_eq!(headless_json["mode"], "server");
+    assert_eq!(headless_json["graphical_session"], false);
+    assert!(headless_json["saved_mode"].is_null());
+
+    std::fs::write(&mode_file, "desktop\n").unwrap();
+    let still_headless = run(None, &["--json", "mode"]);
+    let still_headless_json: Value =
+        serde_json::from_slice(&still_headless.stdout).expect("mode JSON");
+    assert_eq!(still_headless_json["mode"], "server");
+    assert_eq!(still_headless_json["saved_mode"], "desktop");
+
+    let graphical = run(Some(":99"), &["--json", "mode"]);
+    let graphical_json: Value = serde_json::from_slice(&graphical.stdout).expect("mode JSON");
+    assert_eq!(graphical_json["mode"], "desktop");
+    assert_eq!(graphical_json["graphical_session"], true);
+
+    let env_override = Command::new(CONNECTED)
+        .env("CONNECTED_MODE_FILE", &mode_file)
+        .env("CONNECTED_NODE_LOCK", root.join("node.lock"))
+        .env("CONNECTED_MODE", "server")
+        .env("DISPLAY", ":99")
+        .args(["--json", "mode"])
+        .output()
+        .expect("run connected mode override");
+    assert!(env_override.status.success());
+    let override_json: Value = serde_json::from_slice(&env_override.stdout).unwrap();
+    assert_eq!(override_json["mode"], "server");
+    assert_eq!(override_json["environment_override"], "server");
+
+    let mut no_args = Command::new(CONNECTED);
+    clean_env(&mut no_args);
+    no_args
+        .env("CONNECTED_MODE_FILE", &mode_file)
+        .env("CONNECTED_NODE_LOCK", root.join("node.lock"))
+        .env("DISPLAY", "")
+        .env("WAYLAND_DISPLAY", "");
+    let output = no_args.output().expect("run connected without args");
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("Connected — private file transfer"));
+
     let _ = std::fs::remove_dir_all(&root);
 }
 

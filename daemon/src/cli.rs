@@ -4,15 +4,18 @@ use crate::ipc::{
     DeviceInfo, PairingRequestInfo, PairingState, PairingTarget, Request, Response, StatusInfo,
     TransferInfo, TransferStatus,
 };
-use crate::paths::{RuntimeOverrides, resolve_config_file, resolve_context};
+use crate::paths::{RuntimeContext, RuntimeOverrides, resolve_config_file, resolve_context};
 use crate::transport::{self, ClientError};
 use clap::{Parser, Subcommand, ValueEnum};
+use connected_core::AppMode;
+use connected_core::mode;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::io::{IsTerminal, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 
 const EXIT_FAILURE: i32 = 1;
@@ -44,7 +47,7 @@ struct Cli {
     #[arg(long, global = true)]
     json: bool,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -178,6 +181,11 @@ enum Command {
     },
     /// Show whether automatic startup is enabled.
     Autostart,
+    /// Show or switch between Desktop and Server modes.
+    Mode {
+        #[command(subcommand)]
+        action: Option<ModeAction>,
+    },
     /// Stream live daemon events as JSON lines.
     Events,
     /// Create or validate the daemon configuration file.
@@ -197,6 +205,23 @@ enum Command {
 enum EnableTarget {
     /// Start the Connected server automatically at login.
     Autostart,
+}
+
+#[derive(Debug, Subcommand)]
+enum ModeAction {
+    /// Show the current mode and desktop-session detection.
+    Status,
+    /// Switch this computer to Desktop mode.
+    Desktop {
+        /// Launch Connected Desktop after switching (default).
+        #[arg(long, conflicts_with = "no_launch")]
+        launch: bool,
+        /// Do not launch Connected Desktop after switching.
+        #[arg(long)]
+        no_launch: bool,
+    },
+    /// Switch this computer to headless Server & CLI mode.
+    Server,
 }
 
 #[derive(Debug, Subcommand)]
@@ -317,6 +342,9 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
         socket: socket.clone(),
         ..RuntimeOverrides::default()
     };
+    let Some(command) = command else {
+        return run_default_entry();
+    };
 
     match command {
         Command::Help { topic } => run_help(topic),
@@ -385,6 +413,9 @@ async fn run(cli: Cli) -> Result<(), CliFailure> {
             target: EnableTarget::Autostart,
         } => run_set_autostart(false, json),
         Command::Autostart => run_autostart_status(json),
+        Command::Mode { action } => {
+            run_mode(action.unwrap_or(ModeAction::Status), config, socket, json).await
+        }
         command => {
             let context = client_context(overrides.clone())?;
             match command {
@@ -453,6 +484,13 @@ SERVER CONTROLS
   connected autostart             Show whether startup at login is enabled
   connected enable autostart      Start the server automatically at login
   connected disable autostart     Stop starting automatically (server keeps running)
+
+MODE
+  connected mode                  Show Desktop/Server mode and detection
+  connected mode desktop --launch Switch to Desktop mode and open the app
+  connected mode server           Switch to headless Server & CLI mode
+  (On Linux, a graphical session defaults to Desktop; a headless machine
+   defaults to Server/CLI. Desktop and Server never run at the same time.)
 
 ADVANCED
   connected events                Stream live events as JSON lines
@@ -677,6 +715,19 @@ Examples:
   connected events
   connected --json events"#
         }
+        "mode" => {
+            r#"connected mode — show or switch Desktop/Server mode
+
+On Linux, Connected runs as Desktop when a graphical session is detected
+(DISPLAY or WAYLAND_DISPLAY is set), and automatically runs as Server & CLI when
+no desktop is available. Desktop and Server keep separate identities, pairings,
+and history, and they never run at the same time.
+
+Examples:
+  connected mode                  # show current mode and detection
+  connected mode server           # stop Desktop, set up/start headless server
+  connected mode desktop --launch # stop server, switch to Desktop, open app"#
+        }
         "config" => {
             r#"connected config — validate or initialize config.toml manually
 
@@ -880,6 +931,541 @@ fn run_set_autostart(enable: bool, json: bool) -> Result<(), CliFailure> {
         println!(
             "Autostart disabled. The server is still running; use `connected stop` to stop it now."
         );
+    }
+    Ok(())
+}
+
+fn find_sibling_or_path(name: &str) -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let sibling = dir.join(name);
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn find_connected_desktop_executable() -> Option<PathBuf> {
+    find_sibling_or_path("connected-desktop")
+}
+
+fn desktop_socket_alive() -> bool {
+    std::os::unix::net::UnixStream::connect(mode::desktop_ipc_socket()).is_ok()
+}
+
+fn request_desktop_quit() -> bool {
+    use std::io::Write as _;
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(mode::desktop_ipc_socket()) else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    stream.write_all(b"QUIT\n").is_ok()
+}
+
+async fn wait_for_desktop_exit(timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let socket_alive = desktop_socket_alive();
+        let lock_path = mode::node_lock_path();
+        let desktop_lock_held = mode::NodeLock::is_locked_at(&lock_path)
+            && mode::node_lock_holder_at(&lock_path)
+                .as_deref()
+                .is_some_and(|value| value.contains("mode=desktop"));
+        if !socket_alive && !desktop_lock_held {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn wait_for_node_lock_free(path: &Path, timeout: Duration) -> bool {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if !mode::NodeLock::is_locked_at(path) {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+fn desktop_quote_executable(path: &Path) -> String {
+    let escaped = path
+        .display()
+        .to_string()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
+fn write_desktop_autostart(executable: &Path) -> Result<(), String> {
+    let path = mode::desktop_autostart_path();
+    let parent = path
+        .parent()
+        .ok_or_else(|| "invalid desktop autostart path".to_string())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Connected\nComment=High-speed, offline, cross-platform ecosystem bridging devices\nExec={} --autostart\nIcon=connected-desktop\nTerminal=false\nCategories=Utility;Network;FileTransfer;\nX-GNOME-Autostart-enabled=true\n",
+        desktop_quote_executable(executable)
+    );
+    std::fs::write(&path, entry)
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))
+}
+
+fn suspend_desktop_autostart() -> Result<bool, CliFailure> {
+    let path = mode::desktop_autostart_path();
+    if !path.exists() {
+        return Ok(false);
+    }
+    let marker = mode::desktop_autostart_suspended_marker();
+    if let Some(parent) = marker.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            CliFailure::new(
+                EXIT_FAILURE,
+                format!("failed to create {}: {error}", parent.display()),
+            )
+        })?;
+    }
+    std::fs::write(&marker, "enabled\n").map_err(|error| {
+        CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to write {}: {error}", marker.display()),
+        )
+    })?;
+    std::fs::remove_file(&path).map_err(|error| {
+        CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to remove {}: {error}", path.display()),
+        )
+    })?;
+    Ok(true)
+}
+
+fn restore_desktop_autostart() -> Result<bool, CliFailure> {
+    let marker = mode::desktop_autostart_suspended_marker();
+    if !marker.exists() {
+        return Ok(false);
+    }
+    let Some(executable) = find_connected_desktop_executable() else {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "could not restore desktop autostart: connected-desktop was not found next to connected or on PATH",
+        ));
+    };
+    write_desktop_autostart(&executable).map_err(|error| CliFailure::new(EXIT_FAILURE, error))?;
+    std::fs::remove_file(&marker).map_err(|error| {
+        CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to remove {}: {error}", marker.display()),
+        )
+    })?;
+    Ok(true)
+}
+
+fn spawn_self_detached() -> Result<(), String> {
+    let exe = std::env::current_exe()
+        .map_err(|error| format!("failed to resolve connected executable: {error}"))?;
+    let mut command = std::process::Command::new(exe);
+    command
+        .env_remove(mode::ENV_MODE)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("failed to launch Connected: {error}"))
+}
+
+fn run_default_entry() -> Result<(), CliFailure> {
+    let effective = mode::detect_mode();
+    if effective == AppMode::Desktop && mode::graphical_session_available() {
+        let Some(desktop) = find_connected_desktop_executable() else {
+            return Err(CliFailure::new(
+                EXIT_FAILURE,
+                "Connected Desktop is not installed in this package. Install the full Connected Linux package, or run `connected help` for CLI commands.",
+            ));
+        };
+        use std::os::unix::process::CommandExt as _;
+        let error = std::process::Command::new(desktop).exec();
+        return Err(CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to start Connected Desktop: {error}"),
+        ));
+    }
+    run_help(None)
+}
+
+async fn run_mode(
+    action: ModeAction,
+    config: Option<PathBuf>,
+    socket: Option<PathBuf>,
+    json: bool,
+) -> Result<(), CliFailure> {
+    let overrides = RuntimeOverrides {
+        config,
+        socket,
+        ..RuntimeOverrides::default()
+    };
+    match action {
+        ModeAction::Status => run_mode_status(json),
+        ModeAction::Desktop { launch, no_launch } => {
+            run_mode_desktop(!no_launch || launch, json, &overrides).await
+        }
+        ModeAction::Server => run_mode_server(json, &overrides).await,
+    }
+}
+
+fn run_mode_status(json: bool) -> Result<(), CliFailure> {
+    let effective = mode::detect_mode();
+    let saved = mode::saved_mode();
+    let graphical = mode::graphical_session_available();
+    let env_override = std::env::var(mode::ENV_MODE)
+        .ok()
+        .and_then(|value| AppMode::parse(&value));
+    let lock_path = mode::node_lock_path();
+    let lock_held = mode::NodeLock::is_locked_at(&lock_path);
+    let holder = lock_held.then(mode::node_lock_holder).flatten();
+    let desktop_running = desktop_socket_alive();
+
+    if json {
+        print_json(&json!({
+            "mode": effective.as_str(),
+            "effective_mode": effective.as_str(),
+            "saved_mode": saved.map(AppMode::as_str),
+            "graphical_session": graphical,
+            "environment_override": env_override.map(AppMode::as_str),
+            "desktop_running": desktop_running,
+            "node_lock_held": lock_held,
+            "node_lock_holder": holder,
+        }))?;
+    } else {
+        println!("Mode:            {}", effective.as_str());
+        println!(
+            "Saved preference: {}",
+            saved.map(AppMode::as_str).unwrap_or("automatic")
+        );
+        println!(
+            "Desktop session: {}",
+            if graphical {
+                "detected"
+            } else {
+                "not detected (Server/CLI mode)"
+            }
+        );
+        println!(
+            "Desktop app:     {}",
+            if desktop_running {
+                "running"
+            } else {
+                "not running"
+            }
+        );
+        if lock_held {
+            println!(
+                "Node lock:       held{}",
+                holder
+                    .as_deref()
+                    .map(|value| format!(" ({value})"))
+                    .unwrap_or_default()
+            );
+        } else {
+            println!("Node lock:       free");
+        }
+    }
+    Ok(())
+}
+
+async fn run_mode_desktop(
+    launch: bool,
+    json: bool,
+    overrides: &RuntimeOverrides,
+) -> Result<(), CliFailure> {
+    if !mode::graphical_session_available() {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "No graphical desktop session was detected (DISPLAY and WAYLAND_DISPLAY are unset). This computer runs in Server/CLI mode; use `connected mode server` for the headless server.",
+        ));
+    }
+    if launch && find_connected_desktop_executable().is_none() {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "connected-desktop was not found next to connected or on PATH. Install the full Connected Linux package before switching to Desktop mode.",
+        ));
+    }
+
+    let resolved = resolve_context(overrides).ok();
+    let lock_path = resolved
+        .as_ref()
+        .map(|context| context.paths.lock_file.clone())
+        .unwrap_or_else(mode::node_lock_path);
+
+    let mut stopped = false;
+    match systemctl_user_output(&["disable", "--now", SERVICE_NAME]) {
+        Ok(output) if output.status.success() => stopped = true,
+        Ok(_) => {
+            if let Ok(output) = systemctl_user_output(&["stop", SERVICE_NAME])
+                && output.status.success()
+            {
+                stopped = true;
+            }
+            let _ = systemctl_user_output(&["disable", SERVICE_NAME]);
+        }
+        Err(_) => {}
+    }
+    if let Some(context) = &resolved
+        && transport::call(&context.paths.socket_path, Request::Shutdown)
+            .await
+            .is_ok()
+    {
+        stopped = true;
+    }
+
+    // If the currently running lock holder is the server daemon, stop it before
+    // switching. A running Desktop process may hold the lock until we ask it to
+    // quit below.
+    if mode::NodeLock::is_locked_at(&lock_path) {
+        let holder = mode::node_lock_holder_at(&lock_path);
+        let held_by_desktop = desktop_socket_alive()
+            && holder
+                .as_deref()
+                .is_some_and(|value| value.contains("mode=desktop"));
+        if !held_by_desktop {
+            let _ = wait_for_node_lock_free(&lock_path, Duration::from_secs(3)).await;
+            if mode::NodeLock::is_locked_at(&lock_path) {
+                return Err(CliFailure::new(
+                    EXIT_REQUEST_FAILED,
+                    "could not stop the Connected server. Run `connected stop`, then try `connected mode desktop` again.",
+                ));
+            }
+        }
+    }
+
+    let mut warnings = Vec::new();
+    let autostart_restored = match restore_desktop_autostart() {
+        Ok(restored) => restored,
+        Err(error) => {
+            warnings.push(error.message);
+            false
+        }
+    };
+    mode::save_mode(AppMode::Desktop).map_err(|error| {
+        CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to save Desktop mode: {error}"),
+        )
+    })?;
+
+    let desktop_was_running = desktop_socket_alive();
+    if desktop_was_running {
+        request_desktop_quit();
+    }
+    if !wait_for_desktop_exit(Duration::from_secs(8)).await {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "Connected Desktop did not exit in time; close it and run `connected mode desktop` again.",
+        ));
+    }
+    if !wait_for_node_lock_free(&lock_path, Duration::from_secs(5)).await {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "the Connected server is still using the node lock; stop it with `connected stop` and try again.",
+        ));
+    }
+
+    let mut launched = false;
+    if launch {
+        spawn_self_detached().map_err(|error| CliFailure::new(EXIT_FAILURE, error))?;
+        launched = true;
+    }
+
+    if json {
+        print_json(&json!({
+            "mode": "desktop",
+            "launched": launched,
+            "autostart_restored": autostart_restored,
+            "server_stopped": stopped,
+            "warnings": warnings,
+        }))?;
+    } else {
+        println!("Switched to Desktop mode.");
+        if autostart_restored {
+            println!("Desktop autostart restored.");
+        }
+        if launched {
+            println!("Opening Connected Desktop…");
+        } else {
+            println!("Run `connected` when you want to open Connected Desktop.");
+        }
+        for warning in warnings {
+            println!("Warning: {warning}");
+        }
+    }
+    Ok(())
+}
+
+async fn rollback_mode_server(
+    previous_saved: Option<AppMode>,
+    suspended_autostart: bool,
+    desktop_was_running: bool,
+    overrides: &RuntimeOverrides,
+) {
+    if let Ok(context) = resolve_context(overrides)
+        && transport::call(&context.paths.socket_path, Request::Shutdown)
+            .await
+            .is_ok()
+    {
+        let _ = wait_for_node_lock_free(&context.paths.lock_file, Duration::from_secs(3)).await;
+    }
+    match previous_saved {
+        Some(previous) => {
+            let _ = mode::save_mode(previous);
+        }
+        None => {
+            let _ = mode::clear_saved_mode();
+        }
+    }
+    if suspended_autostart {
+        let _ = restore_desktop_autostart();
+    }
+    if desktop_was_running {
+        let _ = spawn_self_detached();
+    }
+}
+
+async fn run_mode_server(json: bool, overrides: &RuntimeOverrides) -> Result<(), CliFailure> {
+    if find_connectedd_executable().is_none() {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "connectedd was not found next to connected or on PATH. Install the full Connected Linux package before switching to Server mode.",
+        ));
+    }
+
+    let previous_saved = mode::saved_mode();
+    let desktop_was_running = desktop_socket_alive();
+    if desktop_was_running {
+        request_desktop_quit();
+        if !wait_for_desktop_exit(Duration::from_secs(10)).await {
+            return Err(CliFailure::new(
+                EXIT_REQUEST_FAILED,
+                "Connected Desktop did not exit; close it and try `connected mode server` again.",
+            ));
+        }
+    } else {
+        let daemon_lock_path = resolve_context(overrides)
+            .map(|context| context.paths.lock_file)
+            .unwrap_or_else(|_| mode::node_lock_path());
+        let daemon_already_running = mode::NodeLock::is_locked_at(&daemon_lock_path)
+            && mode::node_lock_holder_at(&daemon_lock_path)
+                .as_deref()
+                .is_some_and(|value| value.contains("mode=server"));
+        if !daemon_already_running && !wait_for_desktop_exit(Duration::from_secs(2)).await {
+            return Err(CliFailure::new(
+                EXIT_REQUEST_FAILED,
+                "another Connected node is still running; stop it before switching to Server mode.",
+            ));
+        }
+    }
+
+    // If a daemon is already running (manual or systemd), stop it cleanly
+    // before setup restarts the managed service so two daemons never race for
+    // the shared node lock.
+    if let Ok(context) = resolve_context(overrides)
+        && transport::call(&context.paths.socket_path, Request::Shutdown)
+            .await
+            .is_ok()
+    {
+        let _ = wait_for_node_lock_free(&context.paths.lock_file, Duration::from_secs(5)).await;
+    }
+
+    let suspended_autostart = match suspend_desktop_autostart() {
+        Ok(suspended) => suspended,
+        Err(error) => {
+            if desktop_was_running {
+                let _ = spawn_self_detached();
+            }
+            return Err(error);
+        }
+    };
+
+    if let Err(error) = mode::save_mode(AppMode::Server) {
+        if suspended_autostart {
+            let _ = restore_desktop_autostart();
+        }
+        return Err(CliFailure::new(
+            EXIT_FAILURE,
+            format!("failed to save Server mode: {error}"),
+        ));
+    }
+
+    let outcome = match perform_setup(
+        overrides.config.clone(),
+        overrides.socket.clone(),
+        None,
+        None,
+        None,
+        None,
+        false,
+        false,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            rollback_mode_server(
+                previous_saved,
+                suspended_autostart,
+                desktop_was_running,
+                overrides,
+            )
+            .await;
+            return Err(error);
+        }
+    };
+
+    if !outcome.ready {
+        rollback_mode_server(
+            previous_saved,
+            suspended_autostart,
+            desktop_was_running,
+            overrides,
+        )
+        .await;
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "Server mode was configured but connectedd did not start; run `connected logs` to inspect the server, then `connected mode server` again.",
+        ));
+    }
+
+    if json {
+        let mut value = setup_json(&outcome);
+        if let Some(object) = value.as_object_mut() {
+            object.insert("mode".to_string(), json!("server"));
+            object.insert(
+                "desktop_autostart_suspended".to_string(),
+                json!(suspended_autostart),
+            );
+        }
+        print_json(&value)?;
+    } else {
+        println!("Switched to Server mode.");
+        println!("Connected Desktop and Server keep separate identities, pairings, and history.");
+        print_setup_human(&outcome);
     }
     Ok(())
 }
@@ -1102,26 +1688,105 @@ fn write_setup_config(
     Ok(())
 }
 
+struct SetupOutcome {
+    created: bool,
+    config: PathBuf,
+    context: RuntimeContext,
+    service: ServiceSetupResult,
+    ready: bool,
+    notice: Option<String>,
+}
+
+fn setup_share_summary(context: &RuntimeContext) -> Option<(String, PathBuf)> {
+    context.config.shares.first().map(|share| {
+        let path = if share.path.is_absolute() {
+            share.path.clone()
+        } else {
+            context.paths.config_dir.join(&share.path)
+        };
+        (share.name.clone(), path)
+    })
+}
+
+fn setup_json(outcome: &SetupOutcome) -> serde_json::Value {
+    let share_summary = setup_share_summary(&outcome.context);
+    json!({
+        "created": outcome.created,
+        "config": outcome.config,
+        "name": outcome.context.config.resolved_name(),
+        "role": "server",
+        "inbox": outcome.context.paths.inbox,
+        "share": share_summary.as_ref().map(|(name, path)| json!({"name": name, "path": path})),
+        "service": {
+            "ok": outcome.service.ok,
+            "unit_path": outcome.service.unit_path,
+            "message": outcome.service.message,
+        },
+        "daemon_ready": outcome.ready,
+        "notice": outcome.notice,
+    })
+}
+
+fn print_setup_human(outcome: &SetupOutcome) {
+    println!("Connected Server setup");
+    println!("  Name:    {}", outcome.context.config.resolved_name());
+    println!("  Role:    server");
+    println!("  Config:  {}", outcome.config.display());
+    if let Some(notice) = &outcome.notice {
+        println!("  Note:    {notice}");
+    }
+    println!("  Inbox:   {}", outcome.context.paths.inbox.display());
+    if let Some((name, path)) = setup_share_summary(&outcome.context) {
+        println!("  Share:   {name} (read-only) at {}", path.display());
+    }
+    if let Some(unit_path) = &outcome.service.unit_path {
+        println!(
+            "  Service: {} ({})",
+            unit_path.display(),
+            outcome.service.message
+        );
+    } else {
+        println!("  Service: {}", outcome.service.message);
+    }
+
+    if outcome.ready {
+        println!("\nDaemon is ready.");
+        println!(
+            "Pair a phone/computer from the Connected app, or run `connected pair` in another terminal."
+        );
+    } else {
+        println!("\nDaemon is not running yet.");
+        if outcome.service.ok {
+            println!(
+                "Check `systemctl --user status connected-daemon` and `journalctl --user -u connected-daemon -n 50`."
+            );
+        } else {
+            println!("Start it manually in another terminal with: connectedd");
+        }
+    }
+}
+
+fn ensure_no_desktop_conflict() -> Result<(), CliFailure> {
+    if mode::detect_mode() == AppMode::Desktop && desktop_socket_alive() {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "Connected Desktop is running. Run `connected mode server` to switch to Server mode first.",
+        ));
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
-async fn run_setup(
+async fn perform_setup(
     config: Option<PathBuf>,
     socket: Option<PathBuf>,
-    json: bool,
-    yes: bool,
     name: Option<String>,
     port: Option<u16>,
     inbox: Option<PathBuf>,
     share: Option<PathBuf>,
     no_service: bool,
     force: bool,
-    pair: bool,
-) -> Result<(), CliFailure> {
-    if json && pair {
-        return Err(CliFailure::new(
-            EXIT_REQUEST_FAILED,
-            "--pair is interactive and cannot be combined with --json",
-        ));
-    }
+) -> Result<SetupOutcome, CliFailure> {
     let config_path = resolve_config_file(config.as_deref());
     let mut config_created = false;
     let mut notice = None;
@@ -1191,78 +1856,70 @@ async fn run_setup(
             message: "skipped (--no-service)".to_string(),
         }
     } else {
+        ensure_no_desktop_conflict()?;
         install_user_service(config.as_deref(), socket.as_deref())
     };
     let ready = daemon_ready(&resolved_socket, Duration::from_secs(6)).await;
+    if !no_service && ready && service.ok {
+        let _ = mode::save_mode(AppMode::Server);
+    }
 
-    let share_summary = context.config.shares.first().map(|share| {
-        let path = if share.path.is_absolute() {
-            share.path.clone()
-        } else {
-            context.paths.config_dir.join(&share.path)
-        };
-        (share.name.clone(), path)
-    });
+    Ok(SetupOutcome {
+        created: config_created,
+        config: config_path,
+        context,
+        service,
+        ready,
+        notice,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_setup(
+    config: Option<PathBuf>,
+    socket: Option<PathBuf>,
+    json: bool,
+    yes: bool,
+    name: Option<String>,
+    port: Option<u16>,
+    inbox: Option<PathBuf>,
+    share: Option<PathBuf>,
+    no_service: bool,
+    force: bool,
+    pair: bool,
+) -> Result<(), CliFailure> {
+    if json && pair {
+        return Err(CliFailure::new(
+            EXIT_REQUEST_FAILED,
+            "--pair is interactive and cannot be combined with --json",
+        ));
+    }
+    let outcome = perform_setup(
+        config.clone(),
+        socket.clone(),
+        name,
+        port,
+        inbox,
+        share,
+        no_service,
+        force,
+    )
+    .await?;
 
     if json {
-        print_json(&json!({
-            "created": config_created,
-            "config": config_path,
-            "name": context.config.resolved_name(),
-            "role": "server",
-            "inbox": context.paths.inbox,
-            "share": share_summary.as_ref().map(|(name, path)| json!({"name": name, "path": path})),
-            "service": {
-                "ok": service.ok,
-                "unit_path": service.unit_path,
-                "message": service.message,
-            },
-            "daemon_ready": ready,
-            "notice": notice,
-        }))?;
+        print_json(&setup_json(&outcome))?;
         return Ok(());
     }
 
-    println!("Connected Server setup");
-    println!("  Name:    {}", context.config.resolved_name());
-    println!("  Role:    server");
-    println!("  Config:  {}", config_path.display());
-    if let Some(notice) = notice {
-        println!("  Note:    {notice}");
-    }
-    println!("  Inbox:   {}", context.paths.inbox.display());
-    if let Some((name, path)) = share_summary {
-        println!("  Share:   {name} (read-only) at {}", path.display());
-    }
-    if let Some(unit_path) = &service.unit_path {
-        println!("  Service: {} ({})", unit_path.display(), service.message);
-    } else {
-        println!("  Service: {}", service.message);
-    }
+    print_setup_human(&outcome);
 
-    if ready {
-        println!("\nDaemon is ready.");
-        println!(
-            "Pair a phone/computer from the Connected app, or run `connected pair` in another terminal."
-        );
-    } else {
-        println!("\nDaemon is not running yet.");
-        if service.ok {
-            println!(
-                "Check `systemctl --user status connected-daemon` and `journalctl --user -u connected-daemon -n 50`."
-            );
-        } else {
-            println!("Start it manually in another terminal with: connectedd");
-        }
-    }
-
-    if pair && !ready {
+    if pair && !outcome.ready {
         return Err(CliFailure::new(
             EXIT_REQUEST_FAILED,
             "cannot --pair because the daemon is not running",
         ));
     }
-    if ready && (pair || (!yes && std::io::stdin().is_terminal())) {
+    if outcome.ready && (pair || (!yes && std::io::stdin().is_terminal())) {
         let listen_now = if pair {
             true
         } else {

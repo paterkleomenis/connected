@@ -49,10 +49,37 @@ jobs:
       - name: Rename binary
         run: mv target/release/connected-desktop target/release/connected-desktop-linux-${{ matrix.arch }}
 
+      - name: Build daemon and CLI for the full Linux package
+        run: cargo build --release --verbose -p connected-daemon --bins
+
+      - name: Package unified Connected Linux suite
+        run: |
+          set -euo pipefail
+          ARCH="${{ matrix.arch }}"
+          DIST="connected-linux-${ARCH}"
+          rm -rf "${DIST}"
+          mkdir -p "${DIST}"
+          cp target/release/connectedd target/release/connected target/release/connected-desktop "${DIST}/"
+          cp packaging/linux/install.sh "${DIST}/"
+          cp packaging/connected-desktop.desktop "${DIST}/"
+          cp packaging/flatpak/io.github.paterkleomenis.Connected.png "${DIST}/connected-desktop.png"
+          cp daemon/README.md "${DIST}/README.md"
+          cp packaging/linux/connected-daemon.service "${DIST}/"
+          cp packaging/linux/connected-daemon.toml.example "${DIST}/"
+          cp LICENSE-MIT LICENSE-APACHE "${DIST}/"
+          chmod +x "${DIST}/install.sh"
+          tar -czf "${DIST}.tar.gz" "${DIST}"
+
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v7
         with:
           path: target/release/connected-desktop-linux-${{ matrix.arch }}
+          archive: false
+
+      - name: Upload Connected Linux Suite Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          path: connected-linux-${{ matrix.arch }}.tar.gz
           archive: false
 
   # -------------------------------------------------------------------------
@@ -592,6 +619,8 @@ jobs:
           files: |
             connected-desktop-linux-x86_64
             connected-desktop-linux-aarch64
+            connected-linux-x86_64.tar.gz
+            connected-linux-aarch64.tar.gz
             connected-daemon-linux-x86_64.tar.gz
             connected-daemon-linux-aarch64.tar.gz
             io.github.paterkleomenis.Connected-x86_64.flatpak

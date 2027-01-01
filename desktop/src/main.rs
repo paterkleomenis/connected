@@ -15,6 +15,7 @@ mod fs_provider;
 mod ipc;
 #[cfg(target_os = "macos")]
 mod macos_media;
+mod mode_switch;
 mod mpris_server;
 #[cfg(target_os = "linux")]
 mod portal_clipboard;
@@ -97,17 +98,50 @@ fn main() {
         .with_env_filter(EnvFilter::new("info,enigo=off,gpui=warn"))
         .init();
 
-    if let Err(err) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
-        eprintln!("Failed to install rustls aws-lc-rs provider: {err:?}");
+    let launched_from_autostart = std::env::args().any(|arg| arg == autostart::AUTOSTART_ARG);
+
+    #[cfg(target_os = "linux")]
+    let runtime_mode = connected_core::mode::detect_mode();
+    #[cfg(not(target_os = "linux"))]
+    let runtime_mode = connected_core::AppMode::Desktop;
+    state::set_runtime_mode(runtime_mode);
+
+    #[cfg(target_os = "linux")]
+    let node_lock = if runtime_mode == connected_core::AppMode::Desktop {
+        match connected_core::NodeLock::acquire(connected_core::AppMode::Desktop) {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                tracing::warn!("Desktop mode is blocked: {error}");
+                state::set_mode_blocked_reason(Some(error.to_string()));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let node_lock: Option<connected_core::NodeLock> = None;
+
+    let desktop_active =
+        runtime_mode == connected_core::AppMode::Desktop && state::mode_blocked_reason().is_none();
+    if launched_from_autostart && !desktop_active {
+        tracing::info!("Connected is not in Desktop mode; skipping desktop autostart");
+        return;
     }
 
-    // Firewall rule enumeration can take 1-3 seconds on Windows, so run it
-    // off the UI thread.
-    #[cfg(target_os = "windows")]
-    std::thread::Builder::new()
-        .name("firewall-setup".into())
-        .spawn(windows_firewall::ensure_rules)
-        .ok();
+    if desktop_active {
+        if let Err(err) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
+            eprintln!("Failed to install rustls aws-lc-rs provider: {err:?}");
+        }
+
+        // Firewall rule enumeration can take 1-3 seconds on Windows, so run it
+        // off the UI thread.
+        #[cfg(target_os = "windows")]
+        std::thread::Builder::new()
+            .name("firewall-setup".into())
+            .spawn(windows_firewall::ensure_rules)
+            .ok();
+    }
 
     ipc::initialize_wakeup_state();
     ipc::start_wakeup_listener();
@@ -126,10 +160,10 @@ fn main() {
         })
         .expect("failed to spawn controller thread");
 
-    let launched_from_autostart = std::env::args().any(|arg| arg == autostart::AUTOSTART_ARG);
     let icon = app_icon();
 
     build_application(&icon, launched_from_autostart).run(move |cx| {
+        let _keep_node_lock = node_lock;
         theme::init(cx);
         #[cfg(target_os = "macos")]
         set_menus(cx);
@@ -198,7 +232,9 @@ fn main() {
             tracing::info!("Launched from autostart; staying hidden in the background");
             ipc::set_window_visible(false);
         }
-        app::initialize_runtime();
+        if desktop_active {
+            app::initialize_runtime();
+        }
         if !launched_from_autostart {
             open_main_window(cx, &icon);
         }

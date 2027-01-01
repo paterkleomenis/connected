@@ -3129,6 +3129,9 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                 if let Some(c) = &client {
                     c.cancel_all_file_transfers();
                 }
+                if let Some(c) = client.take() {
+                    c.shutdown().await;
+                }
                 flush_settings();
                 set_active_outgoing_transfer_id(None);
                 set_active_incoming_transfer_id(None);

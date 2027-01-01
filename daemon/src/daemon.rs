@@ -13,11 +13,12 @@ use crate::ipc::{
 };
 use crate::paths::{RuntimeContext, RuntimeOverrides, resolve_context};
 use crate::shares::{ResolvedShare, ServerFilesystemProvider, resolve_shares};
-use crate::transport::{IpcConnection, acquire_instance_lock, bind_ipc_listener, verify_peer_uid};
+use crate::transport::{IpcConnection, bind_ipc_listener, verify_peer_uid};
 use anyhow::{Context, Result, bail};
 use connected_core::{
-    ConnectedClient, ConnectedEvent, Device, DeviceCapabilities, DeviceCapability, DeviceRole,
-    DeviceType, NodeInfo, ServerRequest, ServerResponse, ServerRpcProvider, ServerStatus,
+    AppMode, ConnectedClient, ConnectedEvent, Device, DeviceCapabilities, DeviceCapability,
+    DeviceRole, DeviceType, NodeInfo, ServerRequest, ServerResponse, ServerRpcProvider,
+    ServerStatus,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -226,7 +227,7 @@ pub async fn run(args: DaemonArgs) -> Result<()> {
     ensure_dir(&paths.core_storage)?;
     ensure_dir(&paths.inbox)?;
 
-    let _instance_lock = acquire_instance_lock(&paths.lock_file)?;
+    let _instance_lock = connected_core::NodeLock::acquire_at(&paths.lock_file, AppMode::Server)?;
 
     let config = &context.config;
     let name = config.resolved_name();

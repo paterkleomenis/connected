@@ -17,18 +17,16 @@ second discovery listener.
 Connected Server & CLI and Connected Desktop are **two products built on the
 same `connected-core` crate** in this repository:
 
-- They share protocol, discovery, encryption, transfer, and trust code, but
-  they ship as separate binaries and release artifacts.
+- They share protocol, discovery, encryption, transfer, and trust code.
 - They have separate device identities, configuration, and transfer history.
-  The CLI talks to `connectedd`; it does not control the Desktop app, and
-  Desktop does not use the daemon runtime.
-- Run one Connected node per machine in normal use. A NAS or server runs the
-  daemon; a workstation runs Desktop.
-- Running both on one machine works as two separate nodes, so peers see two
-  devices from that host. Give the daemon a distinct `name` and `port` so they
-  are distinguishable. If the configured UDP port is unavailable, the daemon
-  logs a warning and binds a nearby fallback port so the situation is visible
-  in `journalctl`.
+  The CLI talks to `connectedd`; Desktop does not use the daemon runtime.
+- The full Linux package contains all three binaries (`connected`,
+  `connectedd`, and `connected-desktop`). Launching `connected` from a
+  graphical session opens Desktop; on a headless machine the same install
+  works as the Server & CLI.
+- Desktop and Server never run at the same time. They share an exclusive
+  per-user node lock (`$XDG_RUNTIME_DIR/connected-node.lock`). Switching modes
+  stops the other mode first, so there is no UDP port or identity collision.
 
 ## Install and run
 
@@ -37,7 +35,33 @@ and an example config.
 
 ### One-command setup
 
-Install the two binaries, then run one command:
+The recommended Linux package is the unified download:
+
+```bash
+tar -xzf connected-linux-x86_64.tar.gz
+cd connected-linux-x86_64
+./install.sh
+```
+
+It installs `connected`, `connectedd`, and `connected-desktop`. The same
+binaries choose the mode automatically:
+
+- With a graphical session (`DISPLAY` or `WAYLAND_DISPLAY` is set), Desktop
+  mode is used. In Connected Desktop, **Settings → Mode** can switch this
+  computer to Server & CLI mode.
+- Without a graphical session, Server & CLI mode is used automatically. Run
+  `connected setup` to create the server workspace, configuration, and
+  per-user systemd service.
+
+Switch modes explicitly at any time:
+
+```bash
+connected mode                       # show mode and desktop-session detection
+connected mode server                # close Desktop, set up/start headless server
+connected mode desktop --launch      # stop server, switch to Desktop, open app
+```
+
+For a CLI-only install, the older `connected-daemon` tarball still works:
 
 ```bash
 tar -xzf connected-daemon-linux-x86_64.tar.gz
@@ -246,6 +270,9 @@ connected logs                  # follow logs; Ctrl-C stops only logs
 connected autostart             # show whether startup at login is enabled
 connected enable autostart      # start automatically at login
 connected disable autostart     # stop starting at login; server keeps running
+connected mode                  # show Desktop/Server mode
+connected mode server           # switch to Server & CLI mode
+connected mode desktop --launch # switch to Desktop mode and open the app
 ```
 
 `connected daemon stop` and `connected pair --listen` remain as compatibility

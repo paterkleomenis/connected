@@ -202,6 +202,12 @@ just build-daemon
 ./target/debug/connected status
 ```
 
+The unified Linux package contains Desktop, Server, and CLI binaries. It
+automatically uses Desktop mode on graphical sessions and Server & CLI mode on
+headless systems. Switch explicitly with `connected mode server` or
+`connected mode desktop --launch`; Desktop also has **Settings → Mode**.
+Desktop and Server keep separate identities and never run at the same time.
+
 `connected setup` creates `~/Connected/Inbox` and `~/Connected/Share`, writes a
 ready-to-use config, installs/starts the systemd user service, and offers to
 approve the first device pairing. Manual TOML editing is optional.

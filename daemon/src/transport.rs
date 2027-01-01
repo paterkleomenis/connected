@@ -4,12 +4,9 @@ use crate::ipc::{
     ErrorCode, EventEnvelope, IPC_PROTOCOL_VERSION, MAX_IPC_LINE_BYTES, Request, Response,
 };
 use anyhow::{Context, Result, bail};
-use fs2::FileExt;
-use std::fs::{File, OpenOptions};
-use std::io::Write;
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::Path;
 use thiserror::Error;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader, BufWriter};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -258,45 +255,6 @@ pub async fn subscribe_events(socket: &Path) -> Result<EventSubscription, Client
             "daemon closed the connection before subscribing".to_string(),
         )),
     }
-}
-
-/// Exclusive per-user lock held for the lifetime of the daemon process.
-pub struct InstanceLock {
-    _file: File,
-    pub path: PathBuf,
-}
-
-pub fn acquire_instance_lock(lock_path: &Path) -> Result<InstanceLock> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(lock_path)
-        .with_context(|| format!("failed to open instance lock {}", lock_path.display()))?;
-    match FileExt::try_lock_exclusive(&file) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-            bail!("another connectedd instance is already running");
-        }
-        Err(error) => {
-            return Err(error)
-                .with_context(|| format!("failed to lock instance file {}", lock_path.display()));
-        }
-    }
-    // Tighten an existing lock file too; `OpenOptionsExt::mode` only applies
-    // when the file is first created.
-    std::fs::set_permissions(lock_path, std::fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("failed to secure instance lock {}", lock_path.display()))?;
-    let mut file = file;
-    let _ = file.set_len(0);
-    let _ = writeln!(file, "{}", std::process::id());
-    let _ = file.flush();
-    Ok(InstanceLock {
-        _file: file,
-        path: lock_path.to_path_buf(),
-    })
 }
 
 /// Bind the local IPC listener, cleaning up only a stale socket owned by the

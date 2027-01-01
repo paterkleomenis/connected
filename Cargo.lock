@@ -1207,6 +1207,7 @@ dependencies = [
  "blake3",
  "bytes",
  "dirs 7.0.0",
+ "fs2",
  "if-addrs 0.16.0",
  "libc",
  "mdns-sd",

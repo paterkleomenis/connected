@@ -152,7 +152,7 @@ pub fn resolve_context(overrides: &RuntimeOverrides) -> Result<RuntimeContext> {
         core_storage: data_dir.join("core"),
         inbox,
         history_file: state_dir.join("history.json"),
-        lock_file: runtime_dir.join("connected-daemon.lock"),
+        lock_file: runtime_dir.join("connected-node.lock"),
         data_dir,
         state_dir,
         runtime_dir,

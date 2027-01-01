@@ -172,6 +172,30 @@ impl Default for AppSettings {
 
 static APP_SETTINGS: OnceLock<Arc<Mutex<AppSettings>>> = OnceLock::new();
 
+static RUNTIME_MODE: OnceLock<connected_core::mode::AppMode> = OnceLock::new();
+static MODE_BLOCKED_REASON: OnceLock<String> = OnceLock::new();
+
+pub fn set_runtime_mode(mode: connected_core::mode::AppMode) {
+    let _ = RUNTIME_MODE.set(mode);
+}
+
+pub fn runtime_mode() -> connected_core::mode::AppMode {
+    RUNTIME_MODE
+        .get()
+        .copied()
+        .unwrap_or(connected_core::mode::AppMode::Desktop)
+}
+
+pub fn set_mode_blocked_reason(reason: Option<String>) {
+    if let Some(reason) = reason {
+        let _ = MODE_BLOCKED_REASON.set(reason);
+    }
+}
+
+pub fn mode_blocked_reason() -> Option<&'static str> {
+    MODE_BLOCKED_REASON.get().map(String::as_str)
+}
+
 fn get_settings_path() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
