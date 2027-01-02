@@ -6,9 +6,7 @@ use gpui::{
     MouseMoveEvent, Pixels, Window, canvas, div, prelude::*, px,
 };
 
-use crate::app::App;
-#[cfg(target_os = "linux")]
-use crate::app::Dialog;
+use crate::app::{App, Dialog};
 use crate::components::controls::{ButtonStyle, ButtonVariant, button, toggle};
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
@@ -232,7 +230,6 @@ impl App {
             .gap(px(20.0))
             .child(info_card(theme, IconName::Refresh, "Updates", update_items));
 
-        #[cfg(target_os = "linux")]
         let cards = if crate::mode_switch::supported() {
             cards.child(info_card(
             theme,

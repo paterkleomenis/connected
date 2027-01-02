@@ -90,6 +90,12 @@ pub fn supported() -> bool {
 }
 
 pub fn begin_switch_to_server() -> Result<(), String> {
+    if !supported() {
+        return Err(
+            "Switching to Server mode is only available in the full Connected Linux package (Desktop + Server & CLI)."
+                .to_string(),
+        );
+    }
     if find_sibling_or_path("connected").is_none() {
         return Err(
             "The `connected` CLI was not found next to Connected Desktop or on PATH. \
@@ -108,11 +114,9 @@ pub fn begin_switch_to_server() -> Result<(), String> {
 }
 
 pub fn begin_switch_to_desktop() -> Result<(), String> {
-    if connected_core::update::is_running_as_appimage()
-        || connected_core::update::is_installed_via_flatpak()
-    {
+    if !supported() {
         return Err(
-            "Switching modes requires the full Connected Linux package (Desktop + Server & CLI). AppImage and Flatpak builds are Desktop-only."
+            "Switching modes requires the full Connected Linux package (Desktop + Server & CLI). AppImage, Flatpak, and non-Linux builds are Desktop-only."
                 .to_string(),
         );
     }

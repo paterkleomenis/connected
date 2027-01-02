@@ -116,6 +116,7 @@ impl App {
             );
         }
 
+        let can_switch = crate::mode_switch::supported();
         card = card.child(
             div()
                 .flex()
@@ -127,35 +128,39 @@ impl App {
                         .text_size(px(theme.text_xs))
                         .line_height(px(17.0))
                         .text_color(theme.text_tertiary)
-                        .child(
-                            "Switching to Desktop stops the server service, starts the graphical app, and keeps both modes' pairings separate.",
-                        ),
+                        .child(if can_switch {
+                            "Switching to Desktop stops the server service, starts the graphical app, and keeps both modes' pairings separate."
+                        } else {
+                            "Mode switching requires the full Connected Linux package (Desktop + Server & CLI)."
+                        }),
                 )
-                .child(
-                    button(
-                        theme,
-                        "mode-switch-desktop",
-                        "Switch to Desktop mode",
-                        ButtonVariant::Primary,
+                .when(can_switch, |d| {
+                    d.child(
+                        button(
+                            theme,
+                            "mode-switch-desktop",
+                            "Switch to Desktop mode",
+                            ButtonVariant::Primary,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            match crate::mode_switch::begin_switch_to_desktop() {
+                                Ok(()) => {
+                                    this.mode_error = Some(
+                                        "Switching to Desktop mode… Connected will reopen."
+                                            .to_string(),
+                                    );
+                                }
+                                Err(error) => {
+                                    this.mode_error = Some(format!(
+                                        "{error} Details are written to {}.",
+                                        crate::mode_switch::mode_switch_log_hint()
+                                    ));
+                                }
+                            }
+                            cx.notify();
+                        })),
                     )
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        match crate::mode_switch::begin_switch_to_desktop() {
-                            Ok(()) => {
-                                this.mode_error = Some(
-                                    "Switching to Desktop mode… Connected will reopen."
-                                        .to_string(),
-                                );
-                            }
-                            Err(error) => {
-                                this.mode_error = Some(format!(
-                                    "{error} Details are written to {}.",
-                                    crate::mode_switch::mode_switch_log_hint()
-                                ));
-                            }
-                        }
-                        cx.notify();
-                    })),
-                ),
+                }),
         );
 
         let mut frame = div()
