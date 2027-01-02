@@ -595,9 +595,18 @@ impl App {
             return None;
         };
 
+        if self.thumbnail_cache.len() >= 256 {
+            self.thumbnail_cache.clear();
+        }
         let id = hash_bytes(&bytes);
         let image = Arc::new(Image { format, bytes, id });
         self.thumbnail_cache.insert(path.to_string(), image.clone());
+        if self.thumbnail_requested.len() > 2048 {
+            self.thumbnail_requested.clear();
+        }
+        if self.thumbnail_failed.len() > 2048 {
+            self.thumbnail_failed.clear();
+        }
         Some(image)
     }
 }

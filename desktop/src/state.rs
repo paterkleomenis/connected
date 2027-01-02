@@ -1347,6 +1347,34 @@ pub fn get_thumbnails() -> &'static ThumbnailsMap {
     THUMBNAILS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
 }
 
+const MAX_THUMBNAIL_CACHE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 512;
+
+/// Insert a thumbnail while keeping the cache bounded. Browsing a large photo
+/// folder should not pin an unbounded number of compressed thumbnails in RAM.
+pub fn insert_thumbnail(path: String, data: Vec<u8>) {
+    if data.is_empty() || data.len() > MAX_THUMBNAIL_CACHE_BYTES / 2 {
+        return;
+    }
+    let mut thumbnails = get_thumbnails().lock_or_recover();
+    if let Some(previous) = thumbnails.remove(&path) {
+        let _ = previous;
+    }
+    let mut total_bytes: usize = thumbnails.values().map(Vec::len).sum();
+    while !thumbnails.is_empty()
+        && (total_bytes + data.len() > MAX_THUMBNAIL_CACHE_BYTES
+            || thumbnails.len() >= MAX_THUMBNAIL_CACHE_ENTRIES)
+    {
+        let Some(oldest_key) = thumbnails.keys().next().cloned() else {
+            break;
+        };
+        if let Some(removed) = thumbnails.remove(&oldest_key) {
+            total_bytes = total_bytes.saturating_sub(removed.len());
+        }
+    }
+    thumbnails.insert(path, data);
+}
+
 pub fn get_thumbnails_update() -> &'static Arc<Mutex<std::time::Instant>> {
     THUMBNAILS_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
 }

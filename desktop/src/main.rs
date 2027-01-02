@@ -71,6 +71,11 @@ fn set_menus(cx: &mut gpui::App) {
 }
 
 fn main() {
+    // Return freed pages to the OS promptly. GPUI and image/font decoding
+    // create short-lived large allocations; mimalloc otherwise retains them
+    // in its arena even while the app sits idle in the tray/background.
+    mimalloc::option_set(mimalloc::sys::mi_option_purge_delay, 0);
+
     // Single-instance lock/socket namespace.
     let instance_name = std::env::var("CONNECTED_DESKTOP_INSTANCE").unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
@@ -161,6 +166,7 @@ fn main() {
         .name("controller".into())
         .spawn(move || {
             let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
                 .enable_all()
                 .build()
                 .expect("failed to build controller runtime");
@@ -168,8 +174,44 @@ fn main() {
         })
         .expect("failed to spawn controller thread");
 
-    let icon = app_icon();
+    #[cfg(target_os = "linux")]
+    if launched_from_autostart && desktop_active {
+        // Start core/tray/MPRIS without creating a GPU window or renderer while
+        // parked in the tray. GPUI is initialized lazily on the first wakeup.
+        ipc::set_window_visible(false);
+        app::initialize_runtime();
+        loop {
+            if ipc::take_quit_request() {
+                return;
+            }
+            let _ = ipc::take_hide_request();
+            if ipc::take_wakeup_request() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let icon = app_icon();
+        run_gui_app(icon, false, true, false, desktop_active);
+        return;
+    }
 
+    let icon = app_icon();
+    run_gui_app(
+        icon,
+        launched_from_autostart,
+        !launched_from_autostart,
+        true,
+        desktop_active,
+    );
+}
+
+fn run_gui_app(
+    icon: Option<Arc<image::RgbaImage>>,
+    launched_from_autostart: bool,
+    open_window_now: bool,
+    initialize_runtime_now: bool,
+    desktop_active: bool,
+) {
     build_application(&icon, launched_from_autostart).run(move |cx| {
         theme::init(cx);
         #[cfg(target_os = "macos")]
@@ -239,10 +281,10 @@ fn main() {
             tracing::info!("Launched from autostart; staying hidden in the background");
             ipc::set_window_visible(false);
         }
-        if desktop_active {
+        if initialize_runtime_now && desktop_active {
             app::initialize_runtime();
         }
-        if !launched_from_autostart {
+        if open_window_now {
             open_main_window(cx, &icon);
         }
 
@@ -293,7 +335,7 @@ fn main() {
         })
         .detach();
 
-        if !launched_from_autostart {
+        if open_window_now {
             cx.activate(true);
         }
     });

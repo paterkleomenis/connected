@@ -1,5 +1,5 @@
 #[cfg(target_os = "linux")]
-#[tokio::main]
+#[tokio::main(worker_threads = 2)]
 async fn main() {
     std::process::exit(connected_daemon::cli::main().await);
 }

@@ -167,6 +167,7 @@ pub struct App {
 pub fn initialize_runtime() {
     state::send_action(AppAction::Init);
     if state::get_media_enabled_setting() {
+        initialize_mpris();
         state::send_action(AppAction::ToggleMediaControl {
             enabled: true,
             notify: false,
@@ -174,7 +175,11 @@ pub fn initialize_runtime() {
     }
 
     crate::tray::spawn();
+}
 
+/// Start the MPRIS media-control service on demand (only when media sharing is
+/// enabled). Idempotent; safe to call again after toggling media on.
+pub fn initialize_mpris() {
     #[cfg(target_os = "linux")]
     {
         let (mpris_tx, mpris_rx) = std::sync::mpsc::channel();

@@ -39,7 +39,7 @@ impl Args {
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::main]
+#[tokio::main(worker_threads = 4)]
 async fn main() {
     let args = Args::parse();
     let check_config = args.check_config;
