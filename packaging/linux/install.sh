@@ -31,7 +31,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 
-DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 BIN_DIR="$PREFIX/bin"
 APPS_DIR="$PREFIX/share/applications"
 ICON_DIR="$PREFIX/share/icons/hicolor/512x512/apps"
