@@ -79,8 +79,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.core.content.ContextCompat
 import androidx.core.os.BundleCompat
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import uniffi.connected_ffi.DiscoveredDevice
@@ -91,6 +93,9 @@ import uniffi.connected_ffi.FfiCallLogEntry
 import uniffi.connected_ffi.FfiContact
 import uniffi.connected_ffi.FfiConversation
 import uniffi.connected_ffi.FfiSmsMessage
+import uniffi.connected_ffi.ServerStatusFfi
+import uniffi.connected_ffi.getNodeInfo
+import uniffi.connected_ffi.getServerStatus
 import uniffi.connected_ffi.getTrustedPeers
 import androidx.core.net.toUri
 
@@ -101,6 +106,29 @@ fun DeviceType.displayName() = when (this) {
     DeviceType.WINDOWS -> "Windows"
     DeviceType.MAC_OS -> "macOS"
     DeviceType.UNKNOWN -> "Unknown"
+}
+
+fun DiscoveredDevice.displayRole(): String = when (role.lowercase()) {
+    "server" -> "Server"
+    "desktop" -> "Desktop"
+    "mobile" -> "Mobile"
+    else -> ""
+}
+
+fun DiscoveredDevice.displaySubtitle(): String = listOfNotNull(
+    displayRole().takeIf { it.isNotEmpty() },
+    deviceType.displayName()
+).joinToString(" · ")
+
+private fun formatByteCount(bytes: ULong): String {
+    var value = bytes.toDouble()
+    val units = listOf("B", "KiB", "MiB", "GiB", "TiB")
+    var unit = 0
+    while (value >= 1024.0 && unit < units.lastIndex) {
+        value /= 1024.0
+        unit += 1
+    }
+    return if (unit == 0) "$bytes B" else String.format(Locale.US, "%.1f %s", value, units[unit])
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -2356,6 +2384,27 @@ fun DeviceItem(
     var showDetails by remember { mutableStateOf(false) }
     var showRemoteInput by remember { mutableStateOf(false) }
     val phoneDataKind = remember { mutableStateOf<PhoneDataKind?>(null) }
+    val isServer = device.role.equals("server", ignoreCase = true)
+    var effectiveCapabilities by remember(device.id, isTrusted) {
+        mutableStateOf(device.capabilities.toSet())
+    }
+    LaunchedEffect(device.id, isTrusted, isServer) {
+        if (isTrusted && isServer) {
+            val info = withContext(Dispatchers.IO) {
+                runCatching {
+                    getNodeInfo(device.id, device.ip, device.port)
+                }.getOrNull()
+            }
+            if (info != null) {
+                effectiveCapabilities = info.granted.toSet()
+            }
+        }
+    }
+    val allows: (String) -> Boolean = { capability -> capability in effectiveCapabilities }
+    var showServerInfo by remember { mutableStateOf(false) }
+    var serverStatus by remember { mutableStateOf<ServerStatusFfi?>(null) }
+    var serverStatusError by remember { mutableStateOf<String?>(null) }
+    val coroutineScope = rememberCoroutineScope()
 
     GlassCard(modifier = Modifier.padding(vertical = 4.dp).fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp).fillMaxWidth()) {
@@ -2367,8 +2416,11 @@ fun DeviceItem(
             ) {
                 Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Icon(
-                        painter = painterResource(getDeviceIcon(device.deviceType, device.name)),
-                        contentDescription = null,
+                        painter = painterResource(
+                            if (isServer) R.drawable.ic_desktop
+                            else getDeviceIcon(device.deviceType, device.name)
+                        ),
+                        contentDescription = if (isServer) "Server" else null,
                         modifier = Modifier.size(20.dp),
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -2384,11 +2436,16 @@ fun DeviceItem(
                         if (showDetails) {
                             Text(text = "${device.ip}:${device.port}", style = MaterialTheme.typography.bodySmall)
                         }
-                        if (isTrusted) {
+                        val subtitle = device.displaySubtitle()
+                        if (isTrusted || subtitle.isNotEmpty()) {
                             Text(
-                                text = "✓ Trusted",
+                                text = if (isTrusted) "✓ Trusted · $subtitle" else subtitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = if (isTrusted) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                     }
@@ -2428,33 +2485,69 @@ fun DeviceItem(
                                         sendFolderLauncher?.launch(null)
                                     }
                                 )
-                                DropdownMenuItem(
-                                    text = { Text("Share Clipboard") },
-                                    leadingIcon = {
-                                        Icon(
-                                            painterResource(R.drawable.ic_nav_clipboard),
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        showMenu = false
-                                        app.sendClipboard(device)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Browse Files") },
-                                    leadingIcon = {
-                                        Icon(
-                                            painterResource(R.drawable.ic_folder),
-                                            contentDescription = null
-                                        )
-                                    },
-                                    onClick = {
-                                        showMenu = false
-                                        app.browseRemoteFiles(device)
-                                    }
-                                )
-                                if (ConnectedApp.isPhoneLinkSupported) {
+                                if (allows("clipboard")) {
+                                    DropdownMenuItem(
+                                        text = { Text("Share Clipboard") },
+                                        leadingIcon = {
+                                            Icon(
+                                                painterResource(R.drawable.ic_nav_clipboard),
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            app.sendClipboard(device)
+                                        }
+                                    )
+                                }
+                                if (allows("shares.read") || allows("inbox.read")) {
+                                    DropdownMenuItem(
+                                        text = { Text("Browse Files") },
+                                        leadingIcon = {
+                                            Icon(
+                                                painterResource(R.drawable.ic_folder),
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            app.browseRemoteFiles(device)
+                                        }
+                                    )
+                                }
+                                if (isServer && allows("status.read")) {
+                                    DropdownMenuItem(
+                                        text = { Text("Server Info") },
+                                        leadingIcon = {
+                                            Icon(
+                                                painterResource(R.drawable.ic_desktop),
+                                                contentDescription = null
+                                            )
+                                        },
+                                        onClick = {
+                                            showMenu = false
+                                            showServerInfo = true
+                                            serverStatus = null
+                                            serverStatusError = null
+                                            coroutineScope.launch {
+                                                val result = withContext(Dispatchers.IO) {
+                                                    runCatching {
+                                                        getServerStatus(
+                                                            device.id,
+                                                            device.ip,
+                                                            device.port
+                                                        )
+                                                    }
+                                                }
+                                                result.onSuccess { serverStatus = it }
+                                                    .onFailure {
+                                                        serverStatusError = it.message ?: "Unable to load server status"
+                                                    }
+                                            }
+                                        }
+                                    )
+                                }
+                                if (ConnectedApp.isPhoneLinkSupported && allows("telephony")) {
                                     DropdownMenuItem(
                                         text = { Text("Request Contacts") },
                                         leadingIcon = {
@@ -2504,11 +2597,8 @@ fun DeviceItem(
                                     }
                                 }
                                 // Remote input and power/session commands — only
-                                // meaningful for desktop peers.
-                                if (device.deviceType == DeviceType.LINUX
-                                    || device.deviceType == DeviceType.WINDOWS
-                                    || device.deviceType == DeviceType.MAC_OS
-                                ) {
+                                // meaningful for peers that advertise those capabilities.
+                                if (allows("remote_input") || allows("remote_commands")) {
                                     HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text("Remote Input") },
@@ -2627,8 +2717,9 @@ fun DeviceItem(
                 }
             }
 
-            // Media Controls row (below device info) for trusted devices
-            if (isTrusted && app.isMediaControlEnabled.value) {
+            // Media Controls row (below device info) for trusted devices that
+            // advertise media control.
+            if (isTrusted && app.isMediaControlEnabled.value && allows("media")) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -2668,6 +2759,51 @@ fun DeviceItem(
             device = device,
             app = app,
             onDismiss = { phoneDataKind.value = null }
+        )
+    }
+
+    if (showServerInfo) {
+        val status = serverStatus
+        AlertDialog(
+            onDismissRequest = { showServerInfo = false },
+            title = { Text("${device.name} · Server") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    when {
+                        status != null -> {
+                            Text("Version: ${status.version}")
+                            Text("Uptime: ${status.uptimeSecs}s")
+                            val total = status.storageTotalBytes
+                            val available = status.storageAvailableBytes
+                            if (total != null && available != null) {
+                                Text(
+                                    "Storage: ${formatByteCount(available)} free of ${formatByteCount(total)}"
+                                )
+                            }
+                            Text("Inbox: ${status.inboxFiles} files · ${formatByteCount(status.inboxBytes)}")
+                            Text("Active transfers: ${status.activeTransfers}")
+                            Text("Trusted devices: ${status.trustedDevices}")
+                            if (status.shares.isNotEmpty()) {
+                                Text(
+                                    "Shares: " + status.shares.joinToString(", ") {
+                                        "${it.name} (${it.mode.replace('_', ' ')})"
+                                    }
+                                )
+                            }
+                            status.warnings.forEach { warning ->
+                                Text("Warning: $warning", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        serverStatusError != null -> {
+                            Text("Unable to load server status: $serverStatusError")
+                        }
+                        else -> Text("Loading server status…")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showServerInfo = false }) { Text("Close") }
+            }
         )
     }
 }

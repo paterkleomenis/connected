@@ -49,10 +49,87 @@ jobs:
       - name: Rename binary
         run: mv target/release/connected-desktop target/release/connected-desktop-linux-${{ matrix.arch }}
 
+      - name: Build daemon and CLI for the full Linux package
+        run: cargo build --release --verbose -p connected-daemon --bins
+
+      - name: Package unified Connected Linux suite
+        run: |
+          set -euo pipefail
+          ARCH="${{ matrix.arch }}"
+          DIST="connected-linux-${ARCH}"
+          rm -rf "${DIST}"
+          mkdir -p "${DIST}"
+          cp target/release/connectedd target/release/connected "${DIST}/"
+          cp "target/release/connected-desktop-linux-${ARCH}" "${DIST}/connected-desktop"
+          cp packaging/linux/install.sh "${DIST}/"
+          cp packaging/connected-desktop.desktop "${DIST}/"
+          cp packaging/flatpak/io.github.paterkleomenis.Connected.png "${DIST}/connected-desktop.png"
+          cp daemon/README.md "${DIST}/README.md"
+          cp packaging/linux/connected-daemon.service "${DIST}/"
+          cp packaging/linux/connected-daemon.toml.example "${DIST}/"
+          cp LICENSE-MIT LICENSE-APACHE "${DIST}/"
+          chmod +x "${DIST}/install.sh"
+          tar -czf "${DIST}.tar.gz" "${DIST}"
+
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v7
         with:
           path: target/release/connected-desktop-linux-${{ matrix.arch }}
+          archive: false
+
+      - name: Upload Connected Linux Suite Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          path: connected-linux-${{ matrix.arch }}.tar.gz
+          archive: false
+
+  # -------------------------------------------------------------------------
+  # Job: Build headless daemon and CLI (Linux)
+  # -------------------------------------------------------------------------
+  build-daemon:
+    name: Build Headless Daemon (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "daemon-build-${{ matrix.arch }}"
+          save-if: false
+
+      - name: Build Release
+        run: cargo build --release --verbose -p connected-daemon --bins
+
+      - name: Package daemon and CLI
+        run: |
+          set -euo pipefail
+          ARCH="${{ matrix.arch }}"
+          DIST="connected-daemon-linux-${ARCH}"
+          rm -rf "${DIST}"
+          mkdir -p "${DIST}"
+          cp target/release/connectedd target/release/connected "${DIST}/"
+          cp daemon/README.md "${DIST}/README.md"
+          cp packaging/linux/connected-daemon.service "${DIST}/"
+          cp packaging/linux/connected-daemon.toml.example "${DIST}/"
+          cp LICENSE-MIT LICENSE-APACHE "${DIST}/"
+          tar -czf "${DIST}.tar.gz" "${DIST}"
+
+      - name: Upload daemon artifact
+        uses: actions/upload-artifact@v7
+        with:
+          path: connected-daemon-linux-${{ matrix.arch }}.tar.gz
           archive: false
 
   # -------------------------------------------------------------------------
@@ -478,6 +555,7 @@ jobs:
     needs:
       [
         build-linux,
+        build-daemon,
         build-flatpak,
         build-appimage,
         bundle-windows-msix,
@@ -542,6 +620,10 @@ jobs:
           files: |
             connected-desktop-linux-x86_64
             connected-desktop-linux-aarch64
+            connected-linux-x86_64.tar.gz
+            connected-linux-aarch64.tar.gz
+            connected-daemon-linux-x86_64.tar.gz
+            connected-daemon-linux-aarch64.tar.gz
             io.github.paterkleomenis.Connected-x86_64.flatpak
             io.github.paterkleomenis.Connected-aarch64.flatpak
             connected-desktop-x86_64.AppImage

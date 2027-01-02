@@ -301,6 +301,19 @@ fn spawn_clipboard_monitor(client: Arc<ConnectedClient>) -> tokio::task::JoinHan
                 continue;
             }
 
+            // Polling the system clipboard opens X11/Wayland clipboard state
+            // (and wakes the compositor) even when there is nobody to sync
+            // with. Back off and skip the clipboard backend entirely until a
+            // trusted device is online.
+            let has_trusted_online = client
+                .get_discovered_devices()
+                .iter()
+                .any(|device| client.is_device_trusted(&device.id));
+            if !has_trusted_online {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                continue;
+            }
+
             // Debounce local->remote propagation right after receiving a remote clipboard update.
             let last_remote_update = *get_last_remote_update().lock_or_recover();
             if last_remote_update.elapsed() < Duration::from_millis(1000) {
@@ -506,6 +519,8 @@ fn spawn_event_loop(
                                 ip: d.ip.clone(),
                                 port: d.port,
                                 device_type: d.device_type,
+                                role: d.role,
+                                capabilities: d.capabilities.clone(),
                             },
                         );
                     }
@@ -1595,6 +1610,20 @@ async fn start_core(name: String) -> Option<Arc<ConnectedClient>> {
                                 ip: "0.0.0.0".to_string(),
                                 port: info.port,
                                 device_type: info.device_type,
+                                role: if info.role == connected_core::DeviceRole::Unknown {
+                                    connected_core::DeviceRole::from_device_type(info.device_type)
+                                } else {
+                                    info.role
+                                },
+                                capabilities: if info.capabilities.is_empty() {
+                                    connected_core::DeviceCapabilities::for_role(
+                                        connected_core::DeviceRole::from_device_type(
+                                            info.device_type,
+                                        ),
+                                    )
+                                } else {
+                                    info.capabilities.clone()
+                                },
                                 is_trusted: true,
                                 is_pending: false,
                             },
@@ -2348,9 +2377,8 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                             match c.fs_get_thumbnail(ip_addr, port, path.clone()).await {
                                 Ok(data) => {
                                     if !data.is_empty() {
-                                        use crate::state::{get_thumbnails, get_thumbnails_update};
-                                        get_thumbnails().lock_or_recover().insert(path, data);
-                                        *get_thumbnails_update().lock_or_recover() =
+                                        crate::state::insert_thumbnail(path, data);
+                                        *crate::state::get_thumbnails_update().lock_or_recover() =
                                             std::time::Instant::now();
                                     }
                                 }
@@ -2365,6 +2393,7 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
             AppAction::ToggleMediaControl { enabled, notify } => {
                 *get_media_enabled().lock_or_recover() = enabled;
                 if enabled {
+                    crate::app::initialize_mpris();
                     // Abort any previous poller before spawning a new one: a quick
                     // off→on toggle otherwise leaves two live pollers broadcasting
                     // duplicate state to peers (the old one only notices the flag
@@ -3112,6 +3141,9 @@ pub async fn app_controller(mut rx: UnboundedReceiver<AppAction>) {
                 info!("Shutdown requested — cancelling active transfers");
                 if let Some(c) = &client {
                     c.cancel_all_file_transfers();
+                }
+                if let Some(c) = client.take() {
+                    c.shutdown().await;
                 }
                 flush_settings();
                 set_active_outgoing_transfer_id(None);

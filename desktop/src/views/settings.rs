@@ -6,7 +6,7 @@ use gpui::{
     MouseMoveEvent, Pixels, Window, canvas, div, prelude::*, px,
 };
 
-use crate::app::App;
+use crate::app::{App, Dialog};
 use crate::components::controls::{ButtonStyle, ButtonVariant, button, toggle};
 use crate::components::icon::{IconName, icon};
 use crate::controller::AppAction;
@@ -229,6 +229,59 @@ impl App {
             .max_w(px(600.0))
             .gap(px(20.0))
             .child(info_card(theme, IconName::Refresh, "Updates", update_items));
+
+        let cards = if crate::mode_switch::supported() {
+            cards.child(info_card(
+            theme,
+            IconName::Desktop,
+            "Mode",
+            vec![
+                setting_item(
+                    theme,
+                    info_row(
+                        theme,
+                        "This computer",
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .h(px(36.0))
+                                    .px(px(16.0))
+                                    .rounded(px(999.0))
+                                    .bg(theme.success)
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(theme.text_sm))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_inverse)
+                                    .child("Desktop"),
+                            )
+                            .child(
+                                button(
+                                    theme,
+                                    "mode-switch-to-server",
+                                    "Server & CLI",
+                                    ButtonVariant::Secondary,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.dialog = Dialog::SwitchToServer;
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .into_any_element(),
+                    Some(
+                        "Desktop runs the graphical app. Server & CLI runs headless with shares, grants, and one-command setup. Switching stops the other mode first; each keeps its own identity and pairings.",
+                    ),
+                ),
+            ],
+        ))
+        } else {
+            cards
+        };
 
         #[cfg(target_os = "windows")]
         let cards = cards.when_some(

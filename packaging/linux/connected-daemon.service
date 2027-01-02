@@ -1,0 +1,18 @@
+[Unit]
+Description=Connected headless daemon
+Documentation=https://github.com/paterkleomenis/connected
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/connectedd
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+# The daemon is an unprivileged per-user service. Hooks configured in
+# ~/.config/connected-daemon/config.toml run with the same privileges.
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

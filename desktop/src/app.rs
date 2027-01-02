@@ -63,6 +63,7 @@ impl View {
 pub enum Dialog {
     None,
     RenameDevice,
+    SwitchToServer,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +128,7 @@ pub struct App {
     pub(crate) discovery_active: bool,
     pub(crate) theme_mode: ThemeMode,
     pub(crate) dialog: Dialog,
+    pub(crate) mode_error: Option<String>,
     pub(crate) phone_tab: PhoneTab,
     pub(crate) selected_conversation: Option<String>,
     pub(crate) messages_scroll: gpui::ScrollHandle,
@@ -165,6 +167,7 @@ pub struct App {
 pub fn initialize_runtime() {
     state::send_action(AppAction::Init);
     if state::get_media_enabled_setting() {
+        initialize_mpris();
         state::send_action(AppAction::ToggleMediaControl {
             enabled: true,
             notify: false,
@@ -172,7 +175,11 @@ pub fn initialize_runtime() {
     }
 
     crate::tray::spawn();
+}
 
+/// Start the MPRIS media-control service on demand (only when media sharing is
+/// enabled). Idempotent; safe to call again after toggling media on.
+pub fn initialize_mpris() {
     #[cfg(target_os = "linux")]
     {
         let (mpris_tx, mpris_rx) = std::sync::mpsc::channel();
@@ -239,6 +246,7 @@ impl App {
             discovery_active,
             theme_mode,
             dialog: Dialog::None,
+            mode_error: None,
             phone_tab: PhoneTab::Messages,
             selected_conversation: None,
             messages_scroll: gpui::ScrollHandle::new(),
@@ -386,8 +394,19 @@ impl App {
         }
         self.selected_device = Some(id);
         state::set_selected_device(self.selected_device.clone());
-        self.device_tab = View::Clipboard;
-        self.view = View::Clipboard;
+        use connected_core::DeviceCapability;
+        let default_view = match self.selected_device_info() {
+            Some(device) if device.supports(DeviceCapability::Clipboard) => View::Clipboard,
+            Some(device)
+                if device.supports(DeviceCapability::SharesRead)
+                    || device.supports(DeviceCapability::InboxRead) =>
+            {
+                View::Files
+            }
+            _ => View::Transfers,
+        };
+        self.device_tab = default_view;
+        self.view = default_view;
         self.phone_tab = if self
             .selected_device_info()
             .is_some_and(|device| device.device_type == connected_core::DeviceType::IOS)
@@ -734,6 +753,10 @@ impl App {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Div {
+        let blocked_reason = state::mode_blocked_reason();
+        if state::runtime_mode() == connected_core::AppMode::Server || blocked_reason.is_some() {
+            return self.render_mode_screen(theme, window, cx, blocked_reason);
+        }
         let titlebar = (!cfg!(target_os = "macos")
             || (!window.is_fullscreen() && !window.is_simple_fullscreen()))
         .then(|| self.render_titlebar(theme, window).into_any_element());

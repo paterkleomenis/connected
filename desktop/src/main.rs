@@ -15,6 +15,7 @@ mod fs_provider;
 mod ipc;
 #[cfg(target_os = "macos")]
 mod macos_media;
+mod mode_switch;
 mod mpris_server;
 #[cfg(target_os = "linux")]
 mod portal_clipboard;
@@ -70,6 +71,11 @@ fn set_menus(cx: &mut gpui::App) {
 }
 
 fn main() {
+    // Return freed pages to the OS promptly. GPUI and image/font decoding
+    // create short-lived large allocations; mimalloc otherwise retains them
+    // in its arena even while the app sits idle in the tray/background.
+    mimalloc::option_set(mimalloc::sys::mi_option_purge_delay, 0);
+
     // Single-instance lock/socket namespace.
     let instance_name = std::env::var("CONNECTED_DESKTOP_INSTANCE").unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
@@ -97,17 +103,58 @@ fn main() {
         .with_env_filter(EnvFilter::new("info,enigo=off,gpui=warn"))
         .init();
 
-    if let Err(err) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
-        eprintln!("Failed to install rustls aws-lc-rs provider: {err:?}");
+    let launched_from_autostart = std::env::args().any(|arg| arg == autostart::AUTOSTART_ARG);
+
+    #[cfg(target_os = "linux")]
+    let runtime_mode = connected_core::mode::detect_mode();
+    #[cfg(not(target_os = "linux"))]
+    let runtime_mode = connected_core::AppMode::Desktop;
+    state::set_runtime_mode(runtime_mode);
+
+    #[cfg(target_os = "linux")]
+    let node_lock = if runtime_mode == connected_core::AppMode::Desktop {
+        match connected_core::NodeLock::acquire(connected_core::AppMode::Desktop) {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                tracing::warn!("Desktop mode is blocked: {error}");
+                state::set_mode_blocked_reason(Some(error.to_string()));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let node_lock: Option<connected_core::NodeLock> = None;
+
+    // Keep the lock alive for the entire process lifetime. The `.run()`
+    // callback returns after starting the event loop, so a local captured in
+    // that closure would release the lock far too early.
+    static NODE_LOCK: std::sync::OnceLock<connected_core::NodeLock> = std::sync::OnceLock::new();
+    if let Some(lock) = node_lock {
+        let _ = NODE_LOCK.set(lock);
     }
 
-    // Firewall rule enumeration can take 1-3 seconds on Windows, so run it
-    // off the UI thread.
-    #[cfg(target_os = "windows")]
-    std::thread::Builder::new()
-        .name("firewall-setup".into())
-        .spawn(windows_firewall::ensure_rules)
-        .ok();
+    let desktop_active =
+        runtime_mode == connected_core::AppMode::Desktop && state::mode_blocked_reason().is_none();
+    if launched_from_autostart && !desktop_active {
+        tracing::info!("Connected is not in Desktop mode; skipping desktop autostart");
+        return;
+    }
+
+    if desktop_active {
+        if let Err(err) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
+            eprintln!("Failed to install rustls aws-lc-rs provider: {err:?}");
+        }
+
+        // Firewall rule enumeration can take 1-3 seconds on Windows, so run it
+        // off the UI thread.
+        #[cfg(target_os = "windows")]
+        std::thread::Builder::new()
+            .name("firewall-setup".into())
+            .spawn(windows_firewall::ensure_rules)
+            .ok();
+    }
 
     ipc::initialize_wakeup_state();
     ipc::start_wakeup_listener();
@@ -119,6 +166,7 @@ fn main() {
         .name("controller".into())
         .spawn(move || {
             let runtime = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
                 .enable_all()
                 .build()
                 .expect("failed to build controller runtime");
@@ -126,9 +174,44 @@ fn main() {
         })
         .expect("failed to spawn controller thread");
 
-    let launched_from_autostart = std::env::args().any(|arg| arg == autostart::AUTOSTART_ARG);
-    let icon = app_icon();
+    #[cfg(target_os = "linux")]
+    if launched_from_autostart && desktop_active {
+        // Start core/tray/MPRIS without creating a GPU window or renderer while
+        // parked in the tray. GPUI is initialized lazily on the first wakeup.
+        ipc::set_window_visible(false);
+        app::initialize_runtime();
+        loop {
+            if ipc::take_quit_request() {
+                return;
+            }
+            let _ = ipc::take_hide_request();
+            if ipc::take_wakeup_request() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let icon = app_icon();
+        run_gui_app(icon, false, true, false, desktop_active);
+        return;
+    }
 
+    let icon = app_icon();
+    run_gui_app(
+        icon,
+        launched_from_autostart,
+        !launched_from_autostart,
+        true,
+        desktop_active,
+    );
+}
+
+fn run_gui_app(
+    icon: Option<Arc<image::RgbaImage>>,
+    launched_from_autostart: bool,
+    open_window_now: bool,
+    initialize_runtime_now: bool,
+    desktop_active: bool,
+) {
     build_application(&icon, launched_from_autostart).run(move |cx| {
         theme::init(cx);
         #[cfg(target_os = "macos")]
@@ -198,8 +281,10 @@ fn main() {
             tracing::info!("Launched from autostart; staying hidden in the background");
             ipc::set_window_visible(false);
         }
-        app::initialize_runtime();
-        if !launched_from_autostart {
+        if initialize_runtime_now && desktop_active {
+            app::initialize_runtime();
+        }
+        if open_window_now {
             open_main_window(cx, &icon);
         }
 
@@ -250,7 +335,7 @@ fn main() {
         })
         .detach();
 
-        if !launched_from_autostart {
+        if open_window_now {
             cx.activate(true);
         }
     });

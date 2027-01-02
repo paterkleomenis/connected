@@ -29,6 +29,7 @@ uuid.workspace = true
 parking_lot.workspace = true
 mime_guess.workspace = true
 dirs = "7"
+fs2 = "0.4"
 sha2 = "0.11"
 if-addrs = "0.16"
 base64 = "0.23"

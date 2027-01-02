@@ -16,6 +16,25 @@ Currently available for **Linux** (AppImage, AUR, Flatpak), **Mac**, **Windows**
 - **Zero Config**: Auto-discovery via mDNS and WiFi Aware.
 - **Secure**: End-to-end encryption for all transfers.
 - **Modern UI**: Beautiful, responsive interfaces using Jetpack Compose (Android) and native GPUI (desktop).
+- **Headless Linux**: Run `connectedd` on a server, NAS, or Raspberry Pi and control it with the `connected` CLI, with persistent history and local automation hooks.
+
+## Desktop and Server/CLI
+
+Connected ships as two independent products built on the same Rust core:
+
+| Product | Binaries | Platforms | Best for |
+| --- | --- | --- | --- |
+| **Connected Desktop** | `connected-desktop` | Linux, macOS, Windows | Phones and desktops with a full GUI |
+| **Connected Server & CLI** | `connectedd` + `connected` | Linux | Servers, NAS boxes, Raspberry Pis, scripts, and hooks |
+
+They share the protocol, discovery, encryption, and transfer implementation, but
+each has its own device identity, configuration, and transfer history. Neither
+product signs in to or controls the other.
+
+The unified Linux package contains both products and selects the right mode
+automatically: Desktop on graphical sessions, Server & CLI on headless systems.
+Desktop and Server never run at the same time; switching modes stops the other
+mode first. See [daemon/README.md](daemon/README.md) for details.
 
 > [!NOTE]
 > Phone Link features (SMS, call history, contacts, and outgoing-call requests) are only available in the sideloaded (manually installed) APK. The Play Store build omits these permissions.
@@ -176,6 +195,37 @@ Run the desktop application:
 cargo run -p connected-desktop
 ```
 
+### Headless Linux daemon and CLI
+
+For servers, NAS boxes, and Raspberry Pis, `connectedd` runs Connected without
+a desktop session and `connected` controls it over a private local socket:
+
+```bash
+just build-daemon
+./target/debug/connected setup          # workspace, config, service, first pairing
+./target/debug/connected status
+```
+
+The unified Linux package contains Desktop, Server, and CLI binaries. It
+automatically uses Desktop mode on graphical sessions and Server & CLI mode on
+headless systems. Switch explicitly with `connected mode server` or
+`connected mode desktop --launch`; Desktop also has **Settings → Mode**.
+Desktop and Server keep separate identities and never run at the same time.
+
+`connected setup` creates `~/Connected/Inbox` and `~/Connected/Share`, writes a
+ready-to-use config, installs/starts the systemd user service, and offers to
+approve the first device pairing. Manual TOML editing is optional.
+
+The daemon advertises itself with the **Server** role and capability metadata,
+so paired Android, iOS, and Desktop clients label it as a server and hide
+controls it does not support (clipboard, media, phone, and remote input). It can
+expose read-only named shares and an inbox to trusted devices according to
+explicit per-device grants.
+
+A systemd user unit and example configuration are included under
+`packaging/linux/`. See [daemon/README.md](daemon/README.md) for pairing,
+sending files, shares, grants, history, hooks, and security details.
+
 ### Firewall: usually nothing to do
 
 Connections are warmed proactively: each side dials discovered peers (trusted
@@ -211,6 +261,7 @@ prompted.
 - `android/`: Native Android application (Kotlin + Jetpack Compose).
 - `ios/`: Native iOS application (SwiftUI + UniFFI Swift bindings).
 - `ffi/`: UniFFI bindings to expose the Rust `core` to Kotlin and Swift.
+- `daemon/`: Headless Linux daemon (`connectedd`) and local CLI (`connected`).
 
 ## Contributing
 

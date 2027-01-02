@@ -665,15 +665,31 @@ public struct DiscoveredDevice: Equatable, Hashable {
     public var ip: String
     public var port: UInt16
     public var deviceType: DeviceType
+    /**
+     * Node role: "server", "desktop", "mobile", or "unknown".
+     */
+    public var role: String
+    /**
+     * Advertised capability names (display hints; servers enforce grants).
+     */
+    public var capabilities: [String]
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, ip: String, port: UInt16, deviceType: DeviceType) {
+    public init(id: String, name: String, ip: String, port: UInt16, deviceType: DeviceType,
+        /**
+         * Node role: "server", "desktop", "mobile", or "unknown".
+         */role: String,
+        /**
+         * Advertised capability names (display hints; servers enforce grants).
+         */capabilities: [String]) {
         self.id = id
         self.name = name
         self.ip = ip
         self.port = port
         self.deviceType = deviceType
+        self.role = role
+        self.capabilities = capabilities
     }
 
 
@@ -696,7 +712,9 @@ public struct FfiConverterTypeDiscoveredDevice: FfiConverterRustBuffer {
                 name: FfiConverterString.read(from: &buf),
                 ip: FfiConverterString.read(from: &buf),
                 port: FfiConverterUInt16.read(from: &buf),
-                deviceType: FfiConverterTypeDeviceType.read(from: &buf)
+                deviceType: FfiConverterTypeDeviceType.read(from: &buf),
+                role: FfiConverterString.read(from: &buf),
+                capabilities: FfiConverterSequenceString.read(from: &buf)
         )
     }
 
@@ -706,6 +724,8 @@ public struct FfiConverterTypeDiscoveredDevice: FfiConverterRustBuffer {
         FfiConverterString.write(value.ip, into: &buf)
         FfiConverterUInt16.write(value.port, into: &buf)
         FfiConverterTypeDeviceType.write(value.deviceType, into: &buf)
+        FfiConverterString.write(value.role, into: &buf)
+        FfiConverterSequenceString.write(value.capabilities, into: &buf)
     }
 }
 
@@ -1338,6 +1358,238 @@ public func FfiConverterTypeMediaState_lift(_ buf: RustBuffer) throws -> MediaSt
 #endif
 @Sendable public func FfiConverterTypeMediaState_lower(_ value: MediaState) -> RustBuffer {
     return FfiConverterTypeMediaState.lower(value)
+}
+
+
+public struct NodeInfoFfi: Equatable, Hashable {
+    public var protocolVersion: UInt32
+    public var deviceId: String
+    public var deviceName: String
+    public var appVersion: String
+    public var role: String
+    public var capabilities: [String]
+    /**
+     * Effective capabilities granted to this client by the peer.
+     */
+    public var granted: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(protocolVersion: UInt32, deviceId: String, deviceName: String, appVersion: String, role: String, capabilities: [String],
+        /**
+         * Effective capabilities granted to this client by the peer.
+         */granted: [String]) {
+        self.protocolVersion = protocolVersion
+        self.deviceId = deviceId
+        self.deviceName = deviceName
+        self.appVersion = appVersion
+        self.role = role
+        self.capabilities = capabilities
+        self.granted = granted
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension NodeInfoFfi: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNodeInfoFfi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NodeInfoFfi {
+        return
+            try NodeInfoFfi(
+                protocolVersion: FfiConverterUInt32.read(from: &buf),
+                deviceId: FfiConverterString.read(from: &buf),
+                deviceName: FfiConverterString.read(from: &buf),
+                appVersion: FfiConverterString.read(from: &buf),
+                role: FfiConverterString.read(from: &buf),
+                capabilities: FfiConverterSequenceString.read(from: &buf),
+                granted: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NodeInfoFfi, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.protocolVersion, into: &buf)
+        FfiConverterString.write(value.deviceId, into: &buf)
+        FfiConverterString.write(value.deviceName, into: &buf)
+        FfiConverterString.write(value.appVersion, into: &buf)
+        FfiConverterString.write(value.role, into: &buf)
+        FfiConverterSequenceString.write(value.capabilities, into: &buf)
+        FfiConverterSequenceString.write(value.granted, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNodeInfoFfi_lift(_ buf: RustBuffer) throws -> NodeInfoFfi {
+    return try FfiConverterTypeNodeInfoFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeNodeInfoFfi_lower(_ value: NodeInfoFfi) -> RustBuffer {
+    return FfiConverterTypeNodeInfoFfi.lower(value)
+}
+
+
+public struct ServerStatusFfi: Equatable, Hashable {
+    public var serverName: String
+    public var version: String
+    public var uptimeSecs: UInt64
+    public var inboxFiles: UInt64
+    public var inboxBytes: UInt64
+    public var storageTotalBytes: UInt64?
+    public var storageAvailableBytes: UInt64?
+    public var activeTransfers: UInt64
+    public var trustedDevices: UInt64
+    public var shares: [ShareSummaryFfi]
+    public var warnings: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(serverName: String, version: String, uptimeSecs: UInt64, inboxFiles: UInt64, inboxBytes: UInt64, storageTotalBytes: UInt64?, storageAvailableBytes: UInt64?, activeTransfers: UInt64, trustedDevices: UInt64, shares: [ShareSummaryFfi], warnings: [String]) {
+        self.serverName = serverName
+        self.version = version
+        self.uptimeSecs = uptimeSecs
+        self.inboxFiles = inboxFiles
+        self.inboxBytes = inboxBytes
+        self.storageTotalBytes = storageTotalBytes
+        self.storageAvailableBytes = storageAvailableBytes
+        self.activeTransfers = activeTransfers
+        self.trustedDevices = trustedDevices
+        self.shares = shares
+        self.warnings = warnings
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ServerStatusFfi: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeServerStatusFfi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ServerStatusFfi {
+        return
+            try ServerStatusFfi(
+                serverName: FfiConverterString.read(from: &buf),
+                version: FfiConverterString.read(from: &buf),
+                uptimeSecs: FfiConverterUInt64.read(from: &buf),
+                inboxFiles: FfiConverterUInt64.read(from: &buf),
+                inboxBytes: FfiConverterUInt64.read(from: &buf),
+                storageTotalBytes: FfiConverterOptionUInt64.read(from: &buf),
+                storageAvailableBytes: FfiConverterOptionUInt64.read(from: &buf),
+                activeTransfers: FfiConverterUInt64.read(from: &buf),
+                trustedDevices: FfiConverterUInt64.read(from: &buf),
+                shares: FfiConverterSequenceTypeShareSummaryFfi.read(from: &buf),
+                warnings: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ServerStatusFfi, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.serverName, into: &buf)
+        FfiConverterString.write(value.version, into: &buf)
+        FfiConverterUInt64.write(value.uptimeSecs, into: &buf)
+        FfiConverterUInt64.write(value.inboxFiles, into: &buf)
+        FfiConverterUInt64.write(value.inboxBytes, into: &buf)
+        FfiConverterOptionUInt64.write(value.storageTotalBytes, into: &buf)
+        FfiConverterOptionUInt64.write(value.storageAvailableBytes, into: &buf)
+        FfiConverterUInt64.write(value.activeTransfers, into: &buf)
+        FfiConverterUInt64.write(value.trustedDevices, into: &buf)
+        FfiConverterSequenceTypeShareSummaryFfi.write(value.shares, into: &buf)
+        FfiConverterSequenceString.write(value.warnings, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeServerStatusFfi_lift(_ buf: RustBuffer) throws -> ServerStatusFfi {
+    return try FfiConverterTypeServerStatusFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeServerStatusFfi_lower(_ value: ServerStatusFfi) -> RustBuffer {
+    return FfiConverterTypeServerStatusFfi.lower(value)
+}
+
+
+public struct ShareSummaryFfi: Equatable, Hashable {
+    public var id: String
+    public var name: String
+    public var mode: String
+    public var available: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, mode: String, available: Bool) {
+        self.id = id
+        self.name = name
+        self.mode = mode
+        self.available = available
+    }
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ShareSummaryFfi: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeShareSummaryFfi: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ShareSummaryFfi {
+        return
+            try ShareSummaryFfi(
+                id: FfiConverterString.read(from: &buf),
+                name: FfiConverterString.read(from: &buf),
+                mode: FfiConverterString.read(from: &buf),
+                available: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ShareSummaryFfi, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterString.write(value.mode, into: &buf)
+        FfiConverterBool.write(value.available, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeShareSummaryFfi_lift(_ buf: RustBuffer) throws -> ShareSummaryFfi {
+    return try FfiConverterTypeShareSummaryFfi.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+@Sendable public func FfiConverterTypeShareSummaryFfi_lower(_ value: ShareSummaryFfi) -> RustBuffer {
+    return FfiConverterTypeShareSummaryFfi.lower(value)
 }
 
 
@@ -5346,6 +5598,31 @@ fileprivate struct FfiConverterSequenceTypeFfiSmsMessage: FfiConverterRustBuffer
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeShareSummaryFfi: FfiConverterRustBuffer {
+    typealias SwiftType = [ShareSummaryFfi]
+
+    public static func write(_ value: [ShareSummaryFfi], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeShareSummaryFfi.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ShareSummaryFfi] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ShareSummaryFfi]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeShareSummaryFfi.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeTrustedPeer: FfiConverterRustBuffer {
     typealias SwiftType = [TrustedPeer]
 
@@ -5473,6 +5750,33 @@ public func getLocalFingerprint()throws  -> String  {
     return try  FfiConverterString.lift(try rustCallWithError(FfiConverterTypeConnectedFfiError_lift) {
         uniffiCallStatus in
     uniffi_connected_ffi_fn_func_get_local_fingerprint(uniffiCallStatus
+    )
+})
+}
+/**
+ * Fetch authenticated role/capabilities/effective grants from a trusted node.
+ */
+public func getNodeInfo(deviceId: String, targetIp: String, targetPort: UInt16)throws  -> NodeInfoFfi  {
+    return try  FfiConverterTypeNodeInfoFfi_lift(try rustCallWithError(FfiConverterTypeConnectedFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_connected_ffi_fn_func_get_node_info(
+        FfiConverterString.lower(deviceId),
+        FfiConverterString.lower(targetIp),
+        FfiConverterUInt16.lower(targetPort),uniffiCallStatus
+    )
+})
+}
+/**
+ * Fetch the server status screen from a trusted server peer. Requires the
+ * server to grant `status.read` to this device.
+ */
+public func getServerStatus(deviceId: String, targetIp: String, targetPort: UInt16)throws  -> ServerStatusFfi  {
+    return try  FfiConverterTypeServerStatusFfi_lift(try rustCallWithError(FfiConverterTypeConnectedFfiError_lift) {
+        uniffiCallStatus in
+    uniffi_connected_ffi_fn_func_get_server_status(
+        FfiConverterString.lower(deviceId),
+        FfiConverterString.lower(targetIp),
+        FfiConverterUInt16.lower(targetPort),uniffiCallStatus
     )
 })
 }
@@ -6072,6 +6376,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_connected_ffi_checksum_func_get_local_fingerprint() != 46740) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_connected_ffi_checksum_func_get_node_info() != 32004) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_connected_ffi_checksum_func_get_server_status() != 55799) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_connected_ffi_checksum_func_get_trusted_peers() != 24190) {

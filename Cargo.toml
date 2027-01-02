@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["core", "desktop", "ffi"]
-default-members = ["core", "desktop", "ffi"]
+members = ["core", "desktop", "ffi", "daemon"]
+default-members = ["core", "desktop", "ffi", "daemon"]
 
 # GPUI redraws every frame, so unoptimised UI code is visibly janky. Optimise
 # the workspace lightly and all dependencies properly, matching how Zed tunes

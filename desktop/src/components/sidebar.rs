@@ -35,10 +35,8 @@ impl App {
         theme: &Theme,
         cx: &mut Context<'_, Self>,
     ) -> impl IntoElement {
-        let selected_name = self
-            .selected_device_info()
-            .map(|device| device.name.clone());
-        let has_selection = selected_name.is_some();
+        let selected_device = self.selected_device_info().cloned();
+        let has_selection = selected_device.is_some();
         let online_devices = self
             .devices
             .iter()
@@ -61,27 +59,38 @@ impl App {
             cx,
         ));
 
-        if let Some(name) = selected_name {
+        if let Some(device) = selected_device {
+            use connected_core::DeviceCapability;
             nav = nav
                 .child(divider())
-                .child(device_name_label(name))
-                .child(self.nav_item(theme, View::Clipboard, true, None, cx))
-                .child(self.nav_item(
-                    theme,
-                    View::Transfers,
-                    true,
-                    (pending_transfers > 0).then(|| pending_transfers.to_string()),
-                    cx,
-                ))
-                .child(self.nav_item(theme, View::Files, true, None, cx))
-                .child(self.nav_item(theme, View::Media, true, None, cx))
-                .child(self.nav_item(
+                .child(device_name_label(device.name.clone()));
+            if device.supports(DeviceCapability::Clipboard) {
+                nav = nav.child(self.nav_item(theme, View::Clipboard, true, None, cx));
+            }
+            nav = nav.child(self.nav_item(
+                theme,
+                View::Transfers,
+                true,
+                (pending_transfers > 0).then(|| pending_transfers.to_string()),
+                cx,
+            ));
+            if device.supports(DeviceCapability::SharesRead)
+                || device.supports(DeviceCapability::InboxRead)
+            {
+                nav = nav.child(self.nav_item(theme, View::Files, true, None, cx));
+            }
+            if device.supports(DeviceCapability::Media) {
+                nav = nav.child(self.nav_item(theme, View::Media, true, None, cx));
+            }
+            if device.supports(DeviceCapability::Telephony) {
+                nav = nav.child(self.nav_item(
                     theme,
                     View::Phone,
                     true,
                     (unread_messages > 0).then(|| unread_messages.to_string()),
                     cx,
                 ));
+            }
         }
 
         if has_selection {

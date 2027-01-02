@@ -9,13 +9,15 @@ pub mod events;
 pub mod file_transfer;
 pub mod filesystem;
 pub mod input;
+pub mod mode;
 pub mod security;
+pub mod server;
 pub mod telephony;
 pub mod transport;
 pub mod update;
 
 pub use client::ConnectedClient;
-pub use device::{Device, DeviceType};
+pub use device::{Device, DeviceCapabilities, DeviceCapability, DeviceRole, DeviceType};
 pub use discovery::{DiscoveryEvent, DiscoveryService};
 pub use error::{ConnectedError, Result};
 pub use events::{ConnectedEvent, TransferDirection};
@@ -25,7 +27,12 @@ pub use input::{
     INPUT_PROTOCOL_VERSION, MAX_INPUT_EVENTS_PER_BATCH, MAX_INPUT_FRAME_SIZE, MAX_INPUT_TEXT_BYTES,
     RemoteInputError, RemoteInputEvent, RemoteInputMessage,
 };
+pub use mode::{AppMode, NodeLock, NodeLockError};
 pub use security::{PeerInfo, PeerStatus};
+pub use server::{
+    NodeInfo, ServerRequest, ServerResponse, ServerRpcProvider, ServerStatus, ShareMode,
+    ShareSummary,
+};
 pub use telephony::{
     ActiveCall, ActiveCallState, CallAction, CallLogEntry, CallType, Contact, Conversation,
     MmsAttachment, PhoneNumber, PhoneNumberType, SmsMessage, SmsStatus, TelephonyCapabilities,

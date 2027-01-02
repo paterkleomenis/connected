@@ -176,6 +176,7 @@ pub fn quit_application() {
 
 #[cfg(unix)]
 pub async fn listen_for_wakeups() {
+    use tokio::io::AsyncReadExt as _;
     use tokio::net::UnixListener;
     let connected_dir = connected_data_dir();
     let _ = std::fs::create_dir_all(&connected_dir);
@@ -183,8 +184,32 @@ pub async fn listen_for_wakeups() {
 
     let _ = std::fs::remove_file(&socket_path);
     if let Ok(listener) = UnixListener::bind(&socket_path) {
-        while listener.accept().await.is_ok() {
-            request_wakeup();
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mut buffer = [0u8; 32];
+            let read = tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                stream.read(&mut buffer),
+            )
+            .await
+            .ok()
+            .and_then(|result| result.ok())
+            .unwrap_or(0);
+            let command = &buffer[..read];
+            if command.starts_with(b"QUIT") {
+                crate::state::send_action(crate::controller::AppAction::Shutdown);
+                let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+                while tokio::time::Instant::now() < deadline
+                    && !crate::state::shutdown_complete().load(Ordering::Acquire)
+                {
+                    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                }
+                request_quit();
+            } else {
+                request_wakeup();
+            }
         }
     }
 }

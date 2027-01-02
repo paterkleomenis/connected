@@ -215,6 +215,27 @@ build-desktop:
 test-desktop:
     cargo test -p connected-desktop
 
+# Headless daemon and CLI (Linux)
+[doc("Build the headless daemon and CLI")]
+build-daemon:
+    cargo build -p connected-daemon --bins
+
+[doc("Build the headless daemon and CLI (release)")]
+build-daemon-release:
+    cargo build -p connected-daemon --bins --release
+
+[doc("Run the headless daemon tests (includes loopback end-to-end tests)")]
+test-daemon:
+    cargo test -p connected-daemon
+
+[doc("Run the headless daemon against the default config")]
+run-daemon:
+    cargo run -p connected-daemon --bin connectedd
+
+[doc("Check the headless daemon crate")]
+check-daemon:
+    cargo check -p connected-daemon --all-targets
+
 # TUI-specific commands (moved out of the workspace; crate lives elsewhere now)
 # All recipes below are commented out until the TUI crate is reinstated.
 #[doc("Run TUI application (debug)")]

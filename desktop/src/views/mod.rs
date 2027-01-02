@@ -3,6 +3,7 @@ pub mod devices;
 pub mod dialogs;
 pub mod files;
 pub mod media;
+pub mod mode;
 pub mod notifications;
 pub mod phone;
 pub mod settings;

@@ -1,7 +1,9 @@
 use connected_core::error::is_transient_io_error;
 use connected_core::filesystem::FsEntry;
 use connected_core::telephony::{CallLogEntry, Contact, Conversation, SmsMessage};
-use connected_core::{Device, MediaState, UpdateInfo};
+use connected_core::{
+    Device, DeviceCapabilities, DeviceCapability, DeviceRole, MediaState, UpdateInfo,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -169,6 +171,30 @@ impl Default for AppSettings {
 }
 
 static APP_SETTINGS: OnceLock<Arc<Mutex<AppSettings>>> = OnceLock::new();
+
+static RUNTIME_MODE: OnceLock<connected_core::mode::AppMode> = OnceLock::new();
+static MODE_BLOCKED_REASON: OnceLock<String> = OnceLock::new();
+
+pub fn set_runtime_mode(mode: connected_core::mode::AppMode) {
+    let _ = RUNTIME_MODE.set(mode);
+}
+
+pub fn runtime_mode() -> connected_core::mode::AppMode {
+    RUNTIME_MODE
+        .get()
+        .copied()
+        .unwrap_or(connected_core::mode::AppMode::Desktop)
+}
+
+pub fn set_mode_blocked_reason(reason: Option<String>) {
+    if let Some(reason) = reason {
+        let _ = MODE_BLOCKED_REASON.set(reason);
+    }
+}
+
+pub fn mode_blocked_reason() -> Option<&'static str> {
+    MODE_BLOCKED_REASON.get().map(String::as_str)
+}
 
 fn get_settings_path() -> PathBuf {
     dirs::config_dir()
@@ -420,8 +446,16 @@ pub struct DeviceInfo {
     pub ip: String,
     pub port: u16,
     pub device_type: DeviceType,
+    pub role: DeviceRole,
+    pub capabilities: DeviceCapabilities,
     pub is_trusted: bool,
     pub is_pending: bool,
+}
+
+impl DeviceInfo {
+    pub fn supports(&self, capability: DeviceCapability) -> bool {
+        self.capabilities.contains(capability)
+    }
 }
 
 impl From<Device> for DeviceInfo {
@@ -432,6 +466,8 @@ impl From<Device> for DeviceInfo {
             ip: d.ip.to_string(),
             port: d.port,
             device_type: d.device_type,
+            role: d.role,
+            capabilities: d.capabilities,
             is_trusted: false,
             is_pending: false,
         }
@@ -624,6 +660,10 @@ pub struct SavedDeviceInfo {
     pub ip: String,
     pub port: u16,
     pub device_type: DeviceType,
+    #[serde(default)]
+    pub role: DeviceRole,
+    #[serde(default)]
+    pub capabilities: DeviceCapabilities,
 }
 
 pub fn get_devices_store() -> &'static Arc<Mutex<HashMap<String, DeviceInfo>>> {
@@ -1307,6 +1347,34 @@ pub fn get_thumbnails() -> &'static ThumbnailsMap {
     THUMBNAILS.get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
 }
 
+const MAX_THUMBNAIL_CACHE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_THUMBNAIL_CACHE_ENTRIES: usize = 512;
+
+/// Insert a thumbnail while keeping the cache bounded. Browsing a large photo
+/// folder should not pin an unbounded number of compressed thumbnails in RAM.
+pub fn insert_thumbnail(path: String, data: Vec<u8>) {
+    if data.is_empty() || data.len() > MAX_THUMBNAIL_CACHE_BYTES / 2 {
+        return;
+    }
+    let mut thumbnails = get_thumbnails().lock_or_recover();
+    if let Some(previous) = thumbnails.remove(&path) {
+        let _ = previous;
+    }
+    let mut total_bytes: usize = thumbnails.values().map(Vec::len).sum();
+    while !thumbnails.is_empty()
+        && (total_bytes + data.len() > MAX_THUMBNAIL_CACHE_BYTES
+            || thumbnails.len() >= MAX_THUMBNAIL_CACHE_ENTRIES)
+    {
+        let Some(oldest_key) = thumbnails.keys().next().cloned() else {
+            break;
+        };
+        if let Some(removed) = thumbnails.remove(&oldest_key) {
+            total_bytes = total_bytes.saturating_sub(removed.len());
+        }
+    }
+    thumbnails.insert(path, data);
+}
+
 pub fn get_thumbnails_update() -> &'static Arc<Mutex<std::time::Instant>> {
     THUMBNAILS_UPDATE.get_or_init(|| Arc::new(Mutex::new(std::time::Instant::now())))
 }
@@ -1701,6 +1769,8 @@ mod tests {
             ip: "0.0.0.0".to_string(),
             port: 47634,
             device_type: DeviceType::Android,
+            role: DeviceRole::Mobile,
+            capabilities: DeviceCapabilities::for_role(DeviceRole::Mobile),
             is_trusted: true,
             is_pending: false,
         };
@@ -1710,6 +1780,8 @@ mod tests {
             ip: "10.146.96.99".to_string(),
             port: 41165,
             device_type: DeviceType::Android,
+            role: DeviceRole::Mobile,
+            capabilities: DeviceCapabilities::for_role(DeviceRole::Mobile),
             is_trusted: true,
             is_pending: false,
         };
@@ -1739,6 +1811,8 @@ mod tests {
             ip: "0.0.0.0".to_string(),
             port: 47634,
             device_type: DeviceType::Android,
+            role: DeviceRole::Mobile,
+            capabilities: DeviceCapabilities::for_role(DeviceRole::Mobile),
             is_trusted: true,
             is_pending: false,
         };
@@ -1748,6 +1822,8 @@ mod tests {
             ip: "10.146.96.99".to_string(),
             port: 41165,
             device_type: DeviceType::Android,
+            role: DeviceRole::Mobile,
+            capabilities: DeviceCapabilities::for_role(DeviceRole::Mobile),
             is_trusted: true,
             is_pending: false,
         };

@@ -533,11 +533,21 @@ fn device_card(
                         }),
                 )
                 .when(device.device_type.as_str() != "unknown", |d| {
+                    let role = match device.role {
+                        connected_core::DeviceRole::Server => Some("Server"),
+                        connected_core::DeviceRole::Desktop => Some("Desktop"),
+                        connected_core::DeviceRole::Mobile => Some("Mobile"),
+                        connected_core::DeviceRole::Unknown => None,
+                    };
+                    let label = match role {
+                        Some(role) => format!("{role} · {}", device.device_type.as_str()),
+                        None => device.device_type.as_str().to_string(),
+                    };
                     d.child(
                         div()
                             .text_size(px(theme.text_xs))
                             .text_color(theme.text_secondary)
-                            .child(device.device_type.as_str()),
+                            .child(label),
                     )
                 })
                 .child(
@@ -624,6 +634,9 @@ fn device_card(
 pub(crate) fn device_visual(device: &DeviceInfo) -> (IconName, u32) {
     use connected_core::DeviceType;
 
+    if device.role == connected_core::DeviceRole::Server {
+        return (IconName::Desktop, 0x30d158);
+    }
     match device.device_type {
         DeviceType::Android => (IconName::Android, 0x3ddc84),
         DeviceType::IOS => (IconName::Ios, 0x007aff),

@@ -753,6 +753,16 @@ RustBuffer uniffi_connected_ffi_fn_func_get_local_fingerprint(RustCallStatus *_N
 
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_FN_FUNC_GET_NODE_INFO
+#define UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_FN_FUNC_GET_NODE_INFO
+RustBuffer uniffi_connected_ffi_fn_func_get_node_info(RustBuffer device_id, RustBuffer target_ip, uint16_t target_port, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_FN_FUNC_GET_SERVER_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_FN_FUNC_GET_SERVER_STATUS
+RustBuffer uniffi_connected_ffi_fn_func_get_server_status(RustBuffer device_id, RustBuffer target_ip, uint16_t target_port, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_FN_FUNC_GET_TRUSTED_PEERS
 #define UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_FN_FUNC_GET_TRUSTED_PEERS
 RustBuffer uniffi_connected_ffi_fn_func_get_trusted_peers(RustCallStatus *_Nonnull out_status
@@ -1380,6 +1390,18 @@ uint16_t uniffi_connected_ffi_checksum_func_get_local_device(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_CHECKSUM_FUNC_GET_LOCAL_FINGERPRINT
 #define UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_CHECKSUM_FUNC_GET_LOCAL_FINGERPRINT
 uint16_t uniffi_connected_ffi_checksum_func_get_local_fingerprint(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_CHECKSUM_FUNC_GET_NODE_INFO
+#define UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_CHECKSUM_FUNC_GET_NODE_INFO
+uint16_t uniffi_connected_ffi_checksum_func_get_node_info(void
+
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_CHECKSUM_FUNC_GET_SERVER_STATUS
+#define UNIFFI_FFIDEF_UNIFFI_CONNECTED_FFI_CHECKSUM_FUNC_GET_SERVER_STATUS
+uint16_t uniffi_connected_ffi_checksum_func_get_server_status(void
 
 );
 #endif
