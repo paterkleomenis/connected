@@ -47,7 +47,7 @@ just
 # Format Rust and TOML files
 just fmt
 
-# Run formatting, Clippy, typos, and TOML checks
+# Run formatting, typos, and TOML checks
 just lint
 
 # Type-check the Rust workspace

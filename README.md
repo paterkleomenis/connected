@@ -31,12 +31,13 @@ They share the protocol, discovery, encryption, and transfer implementation, but
 each has its own device identity, configuration, and transfer history. Neither
 product signs in to or controls the other.
 
-Run **one Connected node per machine** in normal use. Running Desktop and the
-Server/CLI on the same machine is supported as two separate nodes, but peers
-will see both: give the daemon a distinct `name` and `port` so the two are easy
-to tell apart. If the daemon has to fall back from its configured UDP port, it
-logs a warning that another Connected instance may be running. See
-[daemon/README.md](daemon/README.md) for details.
+The unified Linux package contains both products and selects the right mode
+automatically: Desktop on graphical sessions, Server & CLI on headless systems.
+Desktop and Server never run at the same time; switching modes stops the other
+mode first. See [daemon/README.md](daemon/README.md) for details.
+
+> [!NOTE]
+> Phone Link features (SMS, call history, contacts, and outgoing-call requests) are only available in the sideloaded (manually installed) APK. The Play Store build omits these permissions.
 
 ## Why Connected?
 
@@ -118,7 +119,7 @@ sudo pacman -S python-pre-commit
 ### Development Workflow
 
 ```bash
-# Format all code
+# Format Rust and TOML files
 just fmt
 
 # Run linters (rustfmt, typos, TOML formatting)
@@ -138,7 +139,7 @@ just run
 
 **Requirements:**
 
-- **Android Studio**: For Android development (SDK 34+ required).
+- **Android Studio**: For Android development (latest Android SDK required).
 - **Cargo NDK**: Required for building the shared library for Android.
 ```bash
 cargo install cargo-ndk
@@ -180,10 +181,13 @@ open ios/Connected.xcodeproj
 
 **Requirements:**
 
-- `libasound2-dev`
-- `libudev-dev`
-- `libdbus-1-dev`
 - `pkg-config`
+- `libdbus-1-dev`
+- `libfontconfig-dev`
+- `libfreetype-dev`
+- `libxkbcommon-dev`
+- `libxkbcommon-x11-dev`
+- `libxcb1-dev`
 
 Run the desktop application:
 
@@ -224,26 +228,22 @@ sending files, shares, grants, history, hooks, and security details.
 
 ### Firewall: usually nothing to do
 
-Connections are warmed proactively: each side dials its trusted peers on
-discovery and sends a lightweight `Hello`, so both ends hold a live QUIC path
-and reuse it instead of dialing into host firewalls (see
+Connections are warmed proactively: each side dials discovered peers (trusted
+and untrusted) and sends a lightweight `Hello`, so both ends hold a live QUIC
+path and reuse it instead of dialing into host firewalls (see
 `ConnectedClient::ensure_peer_connection` in `core/src/client.rs`). Outbound
-UDP is allowed by default everywhere, so discovery + commands work with
-default-deny inbound firewalls (UFW, firewalld, Windows public profile) and
-no manual rules.
+UDP is allowed by default, so discovery, commands, and first pairing work with
+default-deny inbound firewalls (UFW, firewalld, Windows public profile) and no
+manual rules. Pairing initiated from the firewalled side rides the already-open
+outbound path, and the initiator waits up to ~2 min for trust confirmation.
 
-First pairing works even when it starts from the firewalled side: the app
-also warms *untrusted* discovered peers, so tapping **Pair** sends the
-request back over that already-open outbound path instead of dialing into
-the firewall — and the request stays pending while you approve it (the
-initiator keeps waiting for the trust confirmation up to ~2 min).
-
-If a peer is still unreachable (the sender logs `Connection to <ip>:<port>
-timed out after 10s` while the receiver logs no incoming connection at all),
-allowing the stable listen port is a fallback. The app listens on UDP port
-`47999` by default (see `DEFAULT_QUIC_PORT` in `core/src/lib.rs`; it falls
-back to a nearby port only if that one is taken, and the actual port is
-always shown in the startup log and advertised via mDNS):
+If a peer is still unreachable, allowing the app's stable listen port is the
+fallback. The app listens on UDP port `47999` by default (`DEFAULT_QUIC_PORT`
+in `core/src/lib.rs`), falls back to a nearby port only if it is taken, and
+logs/advertises the actual port via mDNS. The diagnostic signature is the
+sender logging `Connection to <ip>:<port> timed out after 10s`
+(`connected_core` logcat tag on Android) while the receiver logs no incoming
+connection at all.
 
 ```bash
 sudo ufw allow 47999/udp            # UFW (Ubuntu/CachyOS/Pop!_OS/...)
@@ -252,9 +252,7 @@ sudo firewall-cmd --permanent --add-port=47999/udp && sudo firewall-cmd --reload
 ```
 
 On Windows, allow `connected-desktop` through Windows Firewall for UDP when
-prompted. Diagnostic signature of a blocked path: the sender logs
-`Connection to <ip>:<port> timed out after 10s` (`connected_core` logcat tag
-on Android) while the receiver's log shows no incoming connection at all.
+prompted.
 
 ### Project Structure
 
@@ -283,7 +281,7 @@ Quick start:
 
 This project is licensed under either of
 
-- Apache License, Version 2.0, ([LICENSE-APACHE](LICENSE-APACHE) or <http://www.apache.org/licenses/LICENSE-2.0>)
-- MIT license ([LICENSE-MIT](LICENSE-MIT) or <http://opensource.org/licenses/MIT>)
+- Apache License, Version 2.0, ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
 
 at your option.
