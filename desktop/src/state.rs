@@ -186,6 +186,7 @@ pub fn runtime_mode() -> connected_core::mode::AppMode {
         .unwrap_or(connected_core::mode::AppMode::Desktop)
 }
 
+#[cfg(target_os = "linux")]
 pub fn set_mode_blocked_reason(reason: Option<String>) {
     if let Some(reason) = reason {
         let _ = MODE_BLOCKED_REASON.set(reason);

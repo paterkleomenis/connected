@@ -4,7 +4,6 @@ use gpui::{
 
 use crate::app::{App, Dialog};
 use crate::components::controls::{ButtonVariant, button};
-#[cfg(target_os = "linux")]
 use crate::state;
 use crate::theme::Theme;
 
@@ -151,7 +150,6 @@ impl App {
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.dialog = Dialog::None;
-                        #[cfg(target_os = "linux")]
                         match crate::mode_switch::begin_switch_to_server() {
                             Ok(()) => {
                                 state::add_notification(
